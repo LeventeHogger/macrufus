@@ -1,0 +1,43 @@
+name: Upstream
+
+# Weekly check for a new Rufus or Fido release. When one is out, an issue with scripts/rufus-upstream.sh's report
+# is opened (once per release), so the port can follow it (docs/UPSTREAM.md).
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check and report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          scripts/rufus-upstream.sh check | tee check.txt
+          status=${PIPESTATUS[0]}
+          set -e
+          [ "$status" = 3 ] || exit "$status"
+          title="Upstream: $(paste -sd ';' check.txt)"
+          if gh issue list --state all --search "\"$title\" in:title" --json title --jq '.[].title' | grep -qxF "$title"; then
+            echo "Already reported: $title"
+            exit 0
+          fi
+          scripts/rufus-upstream.sh report > report.md
+          # An issue body holds at most 65536 characters
+          if [ "$(wc -c < report.md)" -gt 60000 ]; then
+            head -c 60000 report.md > body.md
+            printf '\n\n(Truncated: run `scripts/rufus-upstream.sh report` for the whole report.)\n' >> body.md
+          else
+            cp report.md body.md
+          fi
+          gh issue create --title "$title" --body-file body.md

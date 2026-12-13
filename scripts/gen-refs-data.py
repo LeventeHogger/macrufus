@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Generate Sources/RufusCore/FormatExReFSData.swift from the Windows-made ReFS 3.14 volumes in
+Tests/RufusCoreTests/Fixtures/ReFS (windows-2g-4k and windows-2g-64k): the constant parts FormatExReFS writes the way
+Windows' format does (table ids, clocks, descriptors, page places, constant rows, the upcase table as runs).
+usage: gen-refs-data.py <fixtures dir> > Sources/RufusCore/FormatExReFSData.swift"""
+import lzma, struct, sys
+
+def u16(b, o): return struct.unpack_from('<H', b, o)[0]
+def u32(b, o): return struct.unpack_from('<I', b, o)[0]
+def u64(b, o): return struct.unpack_from('<Q', b, o)[0]
+
+class Vol:
+    def __init__(self, path):
+        body = lzma.decompress(open(path, 'rb').read())
+        assert body[:4] == b'RFSX'
+        self.blocks = {}
+        o = 20
+        for _ in range(u32(body, 16)):
+            off, n = struct.unpack_from('<QI', body, o); o += 12
+            for k in range(0, n, 4096): self.blocks[off + k] = body[o + k:o + k + 4096]
+            o += n
+        boot = self.read(0, 512)
+        self.cb = u32(boot, 0x20) * u32(boot, 0x24)
+        self.cpc = u64(boot, 0x40) // self.cb
+        self.shift = self.cpc.bit_length()  # log2(cpc) + 1
+        self.ppc = 4 if self.cb == 4096 else 1
+        sb = self.rd(0x1e)
+        cks = [self.rd(u64(sb, u32(sb, 0x70) + 8 * i)) for i in range(2)]
+        self.chkp = max(cks, key=lambda c: u64(c, 0x60))
+        self.roots = [self.chkp[u32(self.chkp, 0xa8 + 4 * i):u32(self.chkp, 0xa8 + 4 * i) + 0x30] for i in range(13)]
+        self.ctab = {}
+        for r in self.walk(self.roots[7], physical=True)[1]:
+            v = r[1]; self.ctab[u64(v, 0)] = u64(v, len(v) - 16)
+
+    def read(self, off, n):
+        out = bytearray()
+        while len(out) < n:
+            a = off + len(out); blk = a & ~4095
+            b = self.blocks.get(blk, bytes(4096))
+            out += b[a - blk:a - blk + n - len(out)]
+        return bytes(out)
+
+    def rd(self, lcn, n=1): return self.read(lcn * self.cb, n * self.cb)
+    def v2p(self, v): return self.ctab[v >> self.shift] + (v & (self.cpc - 1))
+
+    def page(self, ref, physical=False):
+        lcns = [u64(ref, 8 * i) for i in range(self.ppc)]
+        return lcns, b''.join(self.rd(l if physical else self.v2p(l)) for l in lcns)
+
+    def node(self, d):
+        h = 0x50 + u32(d, 0x50)
+        rows = []
+        for i in range(u32(d, h + 0x14)):
+            r = h + (u32(d, h + u32(d, h + 0x10) + 4 * i) & 0xffff)
+            ko, kl, fl, vo, vl = u16(d, r + 4), u16(d, r + 6), u16(d, r + 8), u16(d, r + 10), u16(d, r + 12)
+            rows.append((d[r + ko:r + ko + kl], d[r + vo:r + vo + vl], fl, ko == vo))
+        return {'hdr': h, 'level': d[h + 0xc], 'flags': d[h + 0xd], 'rows': rows}
+
+    def walk(self, ref, physical=False):
+        pages, rows = [], []
+        def go(ref):
+            lcns, d = self.page(ref, physical)
+            n = self.node(d)
+            pages.append((lcns, d, n))
+            if n['level'] == 0: rows.extend(n['rows'])
+            else:
+                for r in n['rows']: go(r[1][:0x30])
+        go(ref)
+        return pages, rows
+
+def hx(b): return bytes(b).hex()
+def swift_hex(b):
+    s = hx(b)
+    return '"' + s + '"' if len(s) <= 100 else '"""\n' + '\n'.join('        ' + s[i:i + 100] for i in range(0, len(s), 100)) + '\n        """'
+
+ROOTS = ['objects', 'medium', 'containerAlloc', 'schema', 'parentChild', 'objectsCopy', 'refcount', 'containers',
+         'containersCopy', 'schemaCopy', 'containerIndex', 'integrity', 'small']
+vols = {cb: Vol(f'{sys.argv[1]}/windows-2g-{n}.refs.xz') for cb, n in ((4096, '4k'), (65536, '64k'))}
+
+def tables(v):
+    out = []
+    objs = v.walk(v.roots[0])[1]
+    fmt_base = v.ctab and None
+    items = [(ROOTS[i], v.roots[i], i in (7, 8, 12)) for i in range(13)]
+    items += [('o%x' % u64(k, 8), val[0x20:0x50], False) for k, val, _, _ in objs]
+    log = [r for k, val, _, _ in objs if u64(k, 8) == 9 for r in v.walk(val[0x20:0x50])[1]][1][1]
+    fbase = u64(log, 24)  # the MLog control page: the formatter's metadata starts there
+    for name, ref, phys in items:
+        pages, rows = v.walk(ref, phys)
+        lcns, d, n = pages[0]
+        p = lcns[0] if phys else v.v2p(lcns[0])
+        if phys and p < v.cpc: place, off = 'boot', p
+        elif p // v.cpc == fbase // v.cpc and p >= fbase and p - fbase < 0x200: place, off = 'formatter', p - fbase
+        elif p < v.cpc: place, off = 'first', p
+        else: place, off = 'allocator', p % v.cpc
+        desc = d[0x50:n['hdr']]
+        leaf = pages[1][2]['flags'] if len(pages) > 1 else n['flags']
+        out.append((name, u64(d, 0x48), u64(d, 0x10), u64(d, 0x18), n['flags'], leaf, desc, place, off,
+                    [((l if phys else v.v2p(l)) - (fbase if place == 'formatter' else 0)) % (v.cpc if place != 'formatter' else 1 << 40) for l in [pp[0][0] for pp in pages]]))
+    return out, objs
+
+print('// Generated by scripts/gen-refs-data.py from Tests/RufusCoreTests/Fixtures/ReFS/windows-2g-{4k,64k}.refs.xz')
+print('// (Windows 11 Format-Volume, ReFS 3.14). Do not edit.')
+print()
+print('enum FormatExReFSData {')
+print('    /// A table as Windows\' format leaves it: page header table id and clocks, allocator (node flag 4),')
+print('    /// descriptor, and where its pages are: "boot" (physical cluster), "first" (cluster in the first container),')
+print('    /// "formatter" (cluster after the MLog control page), "allocator" (cluster in the first allocator container).')
+print('    struct Table { let name: String; let id: UInt64; let clock: UInt64; let clock2: UInt64; let allocator: Bool')
+print('        let descriptor: String; let place: String; let pages: [UInt64] }')
+print()
+for cb, v in vols.items():
+    ts, objs = tables(v)
+    print('    static let tables%s: [Table] = [' % ('4K' if cb == 4096 else '64K'))
+    for name, tid, c1, c2, fl, lf, desc, place, off, pages in ts:
+        dl = len(desc.rstrip(b'\0'))
+        print('        Table(name: "%s", id: 0x%x, clock: 0x%x, clock2: 0x%x, allocator: %s,' % (name, tid, c1, c2, 'true' if fl & 4 else 'false'))
+        print('              descriptor: "%s", place: "%s", pages: [%s]),' % (hx(desc[:max(dl, 8)]), place, ', '.join('0x%x' % p for p in pages)))
+    print('    ]')
+    # object table rows: value before the page reference, and after it
+    print('    static let objectRows%s: [(id: UInt64, head: String, tail: String)] = [' % ('4K' if cb == 4096 else '64K'))
+    for k, val, _, _ in objs:
+        print('        (0x%x, "%s", "%s"),' % (u64(k, 8), hx(val[:0x20]), hx(val[0x50:])))
+    print('    ]')
+    # MLog control page (its first 0x100 bytes)
+    log = [r for k, val, _, _ in objs if u64(k, 9 - 1) == 9 for r in v.walk(val[0x20:0x50])[1]]
+    ctl = u64(log[1][1], 24)
+    print('    static let mlogControl%s = %s' % ('4K' if cb == 4096 else '64K', swift_hex(v.rd(ctl)[:0x100])))
+    ct = v.walk(v.roots[7], True)[1][0]
+    print('    static let containerRow%s = %s' % ('4K' if cb == 4096 else '64K', swift_hex(ct[1])))
+    sm = v.walk(v.roots[12], True)[1][0]
+    print('    static let smallFirstRow%s = (key: "%s", value: "%s")' % ('4K' if cb == 4096 else '64K', hx(sm[0]), hx(sm[1])))
+    print()
+
+v = vols[4096]
+ts, objs = tables(v)
+def rows_of(oid):
+    val = [val for k, val, _, _ in objs if u64(k, 8) == oid][0]
+    return v.walk(val[0x20:0x50])[1]
+print('    /// Rows of the constant tables (4K volume; FormatExReFS patches what depends on the page size)')
+print('    static let schemaRows: [(key: String, value: String)] = [')
+for k, val, _, _ in v.walk(v.roots[3])[1]: print('        ("%s", "%s"),' % (hx(k), hx(val)))
+print('    ]')
+pc = v.walk(v.roots[4])[1][0]
+print('    static let parentChildRow = (key: "%s", value: "%s")' % (hx(pc[0]), hx(pc[1])))
+ig = v.walk(v.roots[11])[1][0]
+print('    static let integrityRow = (key: "%s", value: "%s")' % (hx(ig[0]), hx(ig[1])))
+print('    static let logInfoName = "%s"' % hx(rows_of(9)[0][1]))
+vi = rows_of(0x500)
+for k, val, fl, _ in vi:
+    if u64(k, 0) == 0x520: print('    static let volumeInfo = %s' % swift_hex(val))
+    if u64(k, 0) == 0x540: print('    static let volumeInfo540 = "%s"' % hx(val))
+print('    static let securityRows: [(key: String, value: String)] = [')
+for k, val, _, _ in rows_of(0x530): print('        ("%s", %s),' % (hx(k), swift_hex(val)))
+print('    ]')
+for oid, nm in ((0x520, 'metadataDirectoryRow'), (0x600, 'rootDirectoryRow')):
+    k, val, fl, _ = rows_of(oid)[0]
+    print('    static let %s = (key: "%s", flags: UInt16(%d), value: %s)' % (nm, hx(k), fl, swift_hex(val)))
+# Upcase table: runs of units whose upcase is unit + delta
+up = b''.join(val for k, val, _, _ in rows_of(7)[2:])
+assert len(up) == 131072
+runs = []
+for c in range(65536):
+    d = u16(up, 2 * c) - c
+    if d == 0: continue
+    if runs and runs[-1][0] + runs[-1][1] == c and runs[-1][2] == d: runs[-1][1] += 1
+    else: runs.append([c, 1, d])
+print('    /// The upcase table (object 7 and 8) as runs: units first..<first+count map to unit + delta, the rest to themselves')
+print('    static let upcaseRuns: [(UInt16, UInt16, Int32)] = [')
+for i in range(0, len(runs), 6):
+    print('        ' + ' '.join('(0x%04x, %d, %d),' % tuple(r) for r in runs[i:i + 6]))
+print('    ]')
+print('}')

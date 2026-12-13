@@ -1,0 +1,4 @@
+module CCdio {
+    header "CCdio.h"
+    export *
+}

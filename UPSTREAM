@@ -1,0 +1,6 @@
+# The upstream releases MacRufus is a port of. scripts/rufus-upstream.sh reads this file; update it when a new
+# release has been ported (docs/UPSTREAM.md).
+rufus_tag=v4.16
+rufus_version=4.16.2445
+rufus_commit=bed2c33669048a432c7135441d8cbcae72fd315f
+fido_tag=v1.72

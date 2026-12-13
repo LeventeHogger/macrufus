@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest a change to MacRufus.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        MacRufus is a port of Rufus. It offers what Rufus offers, with the same layout and behaviour. Feature
+        requests for Rufus itself belong in [Rufus' issue tracker](https://github.com/pbatard/rufus/issues), and
+        MacRufus adds them once Rufus releases them. Requests about how MacRufus works on macOS, or about something
+        Rufus does on Windows that MacRufus does not do yet, are welcome here.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The task or problem, independent of any solution.
+    validations:
+      required: true
+  - type: textarea
+    id: rufus
+    attributes:
+      label: What Rufus on Windows does
+      description: Whether Rufus has this feature and how it behaves there, if you know.
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+    validations:
+      required: true

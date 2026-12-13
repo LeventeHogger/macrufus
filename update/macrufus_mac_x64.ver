@@ -1,0 +1,11 @@
+# MacRufus version file, in the format of Rufus' rufus.ver (parser.c parse_update)
+version = 1.0.0
+platform_min = 14.0
+download_url = https://github.com/LeventeHogger/macrufus/releases/download/v1.0.0/MacRufus-1.0.0-3-x64.dmg
+download_url_x64 = https://github.com/LeventeHogger/macrufus/releases/download/v1.0.0/MacRufus-1.0.0-3-x64.dmg
+release_notes = {\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}
+\viewkind4\uc1\pard\sa80\fs16\b Changes for MacRufus 1.0.0:\b0\par
+\pard\sa20\fi-180\li180\tx180\'95\tab Native macOS port of Rufus 4.16 (build 2445), with the same dialogs, options and translations\par
+\'95\tab Update check with signed version files\par
+\'95\tab ISO download through a native port of Fido\par
+}

@@ -1,0 +1,75 @@
+name: Bug report
+description: Something MacRufus does wrong, or differently from Rufus on Windows.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. If the same problem also happens in Rufus on Windows, please report it to
+        [Rufus](https://github.com/pbatard/rufus/issues) instead: MacRufus follows Rufus' behaviour.
+        Report security problems through the Security tab ("Report a vulnerability"), not here.
+  - type: input
+    id: version
+    attributes:
+      label: MacRufus version and build flavour
+      description: The first line of the Log window, e.g. "MacRufus universal 1.0.0 (port of Rufus 4.16.2445 for macOS)".
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Apple menu > About This Mac, e.g. "macOS 15.5".
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac model and architecture
+      description: E.g. "MacBook Air M2 (Apple silicon)" or "iMac 2019 (Intel)". Say whether you run the app under Rosetta.
+    validations:
+      required: true
+  - type: input
+    id: image
+    attributes:
+      label: Image file
+      description: The image's file name and where it comes from (download page or link), or "none" for a non-bootable drive.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Target device
+      description: The drive as MacRufus lists it (name and size) and how it is connected (USB port, hub, adapter, card reader).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The options you selected (partition scheme, target system, file system, advanced options) and what you clicked.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Everything in the Log window, copied after the problem happened. Open it with the log button in the toolbar left of START.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots of the MacRufus window, what happens when you boot the drive, and what Rufus on Windows does with the same image, if you know.

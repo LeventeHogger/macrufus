@@ -1,0 +1,13 @@
+# SwiftPM and app build output
+.build/
+build/
+.swiftpm/
+*.xcodeproj/
+*.dmg
+*.dmg.sha256
+
+# macOS
+.DS_Store
+
+# Local agent state
+.claude/

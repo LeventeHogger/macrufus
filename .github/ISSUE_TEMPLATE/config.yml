@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Problems that also happen in Rufus on Windows
+    url: https://github.com/pbatard/rufus/issues
+    about: MacRufus follows Rufus' behaviour. If a bug also happens in Rufus on Windows, please report it to the Rufus project.
