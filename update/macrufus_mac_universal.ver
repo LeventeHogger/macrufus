@@ -5,6 +5,6 @@ download_url = https://github.com/LeventeHogger/macrufus/releases/download/v4.16
 download_url_universal = https://github.com/LeventeHogger/macrufus/releases/download/v4.16-1/MacRufus-4.16-1.dmg
 release_notes = {\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}
 \viewkind4\uc1\pard\sa80\fs16\b Changes for MacRufus 4.16-1 (based on Rufus 4.16, build 2445):\b0\par
-\pard\sa20\fi-180\li180\tx180\'95\tab New version numbers that name the Rufus release MacRufus is based on: 4.16-1 is the first MacRufus release based on Rufus 4.16\par
-\'95\tab Fix md5sum.txt updates replacing the checksum of a file with a similar path, which made the media check report false failures (fix from Rufus after 4.16)\par
+\pard\sa20\fi-180\li180\tx180\'95\tab Versions now name the Rufus release they are based on (4.16-1). The release files are MacRufus-4.16-1.dmg (universal), MacRufus-4.16-1_arm64.dmg and MacRufus-4.16-1_x64.dmg.\par
+\'95\tab Updating md5sum.txt matches a file's whole path. Before, /setup.exe could match the line of /setup.exe.mui or /sources/setup.exe, so the wrong checksum was replaced and the media check reported a false failure. This is a fix from Rufus after 4.16 (c070e5a).\par
 }
