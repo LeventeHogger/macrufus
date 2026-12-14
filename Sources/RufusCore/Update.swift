@@ -294,10 +294,11 @@ public enum MacRufusFlavour: String, Sendable, CaseIterable {
     /// For log lines: "universal", "arm64 only", "x64 only"
     public var name: String { self == .universal ? "universal" : rawValue + " only" }
 
-    /// The file name of this flavour's release DMG (scripts/make-dmg.sh). GitHub lists release assets by name; the
-    /// number keeps them in this order there: universal first, x64 last.
+    /// The file name of this flavour's release DMG (scripts/make-dmg.sh), for a `version` as people read it
+    /// ("4.16-1"): the universal build is the plain "MacRufus-4.16-1.dmg", the others add "_arm64" and "_x64". GitHub
+    /// lists release assets by name, and '.' sorts before '_', so the main build comes first.
     public func dmgName(version: String) -> String {
-        "MacRufus-\(version)-\(Self.allCases.firstIndex(of: self)! + 1)-\(rawValue).dmg"
+        "MacRufus-\(version)\(self == .universal ? "" : "_" + rawValue).dmg"
     }
 
     /// The flavour of the running app: from its executables, or the slice that runs when they cannot be read
@@ -431,7 +432,7 @@ public enum MacRufusSelfUpdate {
         guard id == bundleID else { throw .invalid("bundle identifier '\(id)' is not '\(bundleID)'") }
         let vs = info["CFBundleShortVersionString"] as? String ?? ""
         guard isNewer(versionParts(vs), than: current, forceUpdate: forceUpdate) else {
-            throw .invalid("version \(vs) is not newer than \(current.map(String.init).joined(separator: "."))")
+            throw .invalid("version \(MacRufusVersion.display(versionParts(vs))) is not newer than \(MacRufusVersion.display(current))")
         }
         do {
             try Shell.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
@@ -446,7 +447,7 @@ public enum MacRufusSelfUpdate {
             throw .invalid("the executables of '\(app.lastPathComponent)' are not of one architecture")
         }
         guard f == flavour else { throw .invalid("'\(app.lastPathComponent)' is \(f.name), not \(flavour.name) as this one") }
-        log("Found \(app.lastPathComponent) \(vs) (\(id)): code signature and architecture are valid ✓")
+        log("Found \(app.lastPathComponent) \(MacRufusVersion.display(versionParts(vs))) (\(id)): code signature and architecture are valid ✓")
     }
 
     /// Writes the verified bytes of the DMG to a new private (0700) directory, so that the file that is attached is

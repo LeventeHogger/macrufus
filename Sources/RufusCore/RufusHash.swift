@@ -118,6 +118,31 @@ public enum RufusHash {
         return Result(md5: hex(md5.finalize()), sha1: hex(sha1.finalize()), sha256: hex(sha256.finalize()),
                       sha512: extraHashes ? hex(sha512.finalize()) : nil)
     }
+
+    /// hash.c GetMd5Entry() (Rufus c070e5a, after 4.16): the start of the md5sum.txt line whose path is exactly
+    /// `path` ("/sources/setup.exe"), so that "/setup.exe" matches neither "/setup.exe.mui" nor "/x/setup.exe".
+    /// A line is "<32 hex> " then ' ' or '*' then the path, a leading "./" counting as "/"; CRLF is accepted. As in
+    /// C, the data ends at its first NUL.
+    public static func md5Entry(_ data: [UInt8], path: String) -> Int? {
+        func skipDotSlash(_ s: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+            s.count >= 2 && s[s.startIndex] == 0x2E && s[s.startIndex + 1] == 0x2F ? s.dropFirst() : s
+        }
+        let want = skipDotSlash(ArraySlice(path.utf8))
+        let end = data.firstIndex(of: 0) ?? data.count
+        var line = 0
+        while line < end {
+            let eol = data[line..<end].firstIndex(of: 0x0A)
+            var lineEnd = eol ?? end
+            if lineEnd > line && data[lineEnd - 1] == 0x0D { lineEnd -= 1 }
+            if lineEnd - line > 34, data[line + 32] == 0x20, data[line + 33] == 0x20 || data[line + 33] == 0x2A,
+               skipDotSlash(data[(line + 34)..<lineEnd]).elementsEqual(want) {
+                return line
+            }
+            guard let eol else { break }
+            line = eol + 1
+        }
+        return nil
+    }
 }
 
 /// hash.c IsBufferInDB() / IsFileInDB(): whether a file Rufus downloads (Syslinux, GRUB, Grub4DOS…) has a SHA-256 of

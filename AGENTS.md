@@ -1,7 +1,8 @@
 # MacRufus – notes for coding agents
 
-A native macOS (AppKit, Swift 6, SwiftPM) port of Rufus. MacRufus has its own version; the Rufus release it ports is
-pinned in `UPSTREAM` and `RufusBaseVersion` (`Sources/RufusCore/Version.swift`). How the code fits together:
+A native macOS (AppKit, Swift 6, SwiftPM) port of Rufus. The version is the Rufus release it ports plus a revision
+(`4.16-1`; docs/RELEASE.md#versions): the release is pinned in `UPSTREAM` and `RufusBaseVersion`, the revision is
+`MacRufusVersion.revision` (`Sources/RufusCore/Version.swift`). How the code fits together:
 docs/ARCHITECTURE.md. Testing: docs/TESTING.md. Releasing: docs/RELEASE.md. Following Rufus: docs/UPSTREAM.md.
 
 ## Commands

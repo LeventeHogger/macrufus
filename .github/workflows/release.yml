@@ -1,0 +1,76 @@
+name: Release
+
+# Pushing a tag v<version> (scripts/version.sh, e.g. v4.16-1) on the tip of main publishes that release
+# (docs/RELEASE.md): the CI jobs build and test the three DMGs, then this workflow signs them with the update key,
+# creates the GitHub release with them and commits the update files to main, as github-actions[bot].
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The update signing key is a secret of this environment, which only v* tags can use
+    environment: release
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Check the tag
+        run: |
+          V=$(scripts/version.sh)
+          [ "$TAG" = "v$V" ] || { echo "::error::tag $TAG is not v$V, the version in Version.swift"; exit 1; }
+          [ "$(git rev-parse "$TAG^{commit}")" = "$(git rev-parse HEAD)" ] || {
+            echo "::error::tag $TAG is not on the tip of main"; exit 1; }
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "::error::release $TAG exists already"; exit 1; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: MacRufus-dmg
+          path: build
+
+      - name: Sign and write the update files
+        env:
+          SIGNING_KEY: ${{ secrets.MACRUFUS_SIGNING_KEY }}
+        run: |
+          [ -n "$SIGNING_KEY" ] || { echo "::error::the MACRUFUS_SIGNING_KEY secret is missing"; exit 1; }
+          umask 077
+          export MACRUFUS_SIGNING_KEY="$RUNNER_TEMP/update-signing-key.pem"
+          trap 'rm -f "$MACRUFUS_SIGNING_KEY"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$MACRUFUS_SIGNING_KEY"
+          scripts/release-files.sh "$RUNNER_TEMP/notes.md"
+
+      - name: Create the GitHub release
+        run: |
+          gh release create "$TAG" --verify-tag --title "MacRufus $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
+            "build/MacRufus-$VERSION.dmg" "build/MacRufus-${VERSION}_arm64.dmg" "build/MacRufus-${VERSION}_x64.dmg"
+
+      # Last: the apps find the release only once the update files are on main, and their downloads exist by then
+      - name: Publish the update files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A update
+          if git diff --cached --quiet; then echo "The update files are unchanged"; exit 0; fi
+          git commit -m "Update files for MacRufus $VERSION"
+          git push origin HEAD:main

@@ -3,7 +3,23 @@
 All notable changes to MacRufus are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-MacRufus has its own version numbers (major.minor.patch). Each release names the Rufus release it is a port of.
+A version names the Rufus release it is based on, then the MacRufus release of that port: 4.16-1 is the first
+MacRufus release based on Rufus 4.16. The first release used its own numbering, 1.0.0.
+
+## [4.16-1] - 2026-12-14
+
+Based on Rufus 4.16 (build 2445) and Fido 1.72.
+
+### Changed
+
+- Versions now name the Rufus release they are based on (4.16-1). The release files are `MacRufus-4.16-1.dmg`
+  (universal), `MacRufus-4.16-1_arm64.dmg` and `MacRufus-4.16-1_x64.dmg`.
+
+### Fixed
+
+- Updating `md5sum.txt` matches a file's whole path. Before, `/setup.exe` could match the line of
+  `/setup.exe.mui` or `/sources/setup.exe`, so the wrong checksum was replaced and the media check reported a false
+  failure. This is a fix from Rufus after 4.16 (`c070e5a`).
 
 ## [1.0.0] - 2026-12-13
 
@@ -64,4 +80,5 @@ The first release: a native macOS port of Rufus 4.16 (build 2445) and Fido 1.72.
 - Signed update checks and in-place self-update.
 - Three builds: universal, Apple silicon (arm64) and Intel (x64). Each build updates to the same kind of build.
 
+[4.16-1]: https://github.com/LeventeHogger/macrufus/releases/tag/v4.16-1
 [1.0.0]: https://github.com/LeventeHogger/macrufus/releases/tag/v1.0.0

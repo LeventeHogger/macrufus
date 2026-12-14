@@ -25,6 +25,27 @@ import Testing
         #expect(calls >= 3)
     }
 
+    /// GetMd5Entry(): only the line of exactly that path (Rufus c070e5a), with "./", text or binary mode and CRLF
+    @Test func md5EntryMatchesWholePathOnly() {
+        let h = String(repeating: "a", count: 32)
+        let lines = ["\(h)  ./sources/setup.exe", "\(h)  ./setup.exe.mui", "\(h) */setup.exe\r", "\(h)  ./efi/boot/bootx64.efi"]
+        let data = Array((lines.joined(separator: "\n") + "\n").utf8)
+        func line(_ p: String) -> Int? {
+            RufusHash.md5Entry(data, path: p).map { o in data[..<o].filter { $0 == 0x0A }.count }
+        }
+        #expect(line("/setup.exe") == 2)
+        #expect(line("/sources/setup.exe") == 0)
+        #expect(line("/setup.exe.mui") == 1)
+        #expect(line("/efi/boot/bootx64.efi") == 3)
+        #expect(line("/boot/bootx64.efi") == nil)
+        #expect(line("/sources/setup") == nil)
+        // A line with no hash in front, a missing mode character and the data after a NUL do not count
+        #expect(RufusHash.md5Entry(Array("./setup.exe\n".utf8), path: "/setup.exe") == nil)
+        #expect(RufusHash.md5Entry(Array("\(h)   ./setup.exe".utf8), path: "/setup.exe") == nil)
+        #expect(RufusHash.md5Entry(Array("x\0\n\(h)  ./setup.exe".utf8), path: "/setup.exe") == nil)
+        #expect(RufusHash.md5Entry(Array("\(h)  ./setup.exe".utf8), path: "/setup.exe") == 0)
+    }
+
     /// HashThread()'s failures: ERROR_OPEN_FAILED and ERROR_READ_FAULT with their log lines, and the user's cancel.
     @Test func failures() throws {
         let missing = NSTemporaryDirectory() + "rufushash-missing-\(UUID().uuidString)"

@@ -22,8 +22,8 @@ import Testing
     /// The signature of a DMG is fetched from the update server, by the DMG's file name
     @Test func downloadSignatureURL() {
         let server = RufusUpdateCheck.serverURL
-        #expect(RufusUpdateCheck.downloadSignatureURL("https://github.com/o/r/releases/download/v4.17.0/MacRufus-4.17.0-universal.dmg", server: server)
-                == server + "MacRufus-4.17.0-universal.dmg.sig")
+        #expect(RufusUpdateCheck.downloadSignatureURL("https://github.com/o/r/releases/download/v4.17-1/MacRufus-4.17-1.dmg", server: server)
+                == server + "MacRufus-4.17-1.dmg.sig")
         #expect(RufusUpdateCheck.downloadSignatureURL("http://127.0.0.1:8765/dl/a%20b.dmg?x=1", server: "http://127.0.0.1:8765/update")
                 == "http://127.0.0.1:8765/update/a%20b.dmg.sig")
         #expect(RufusUpdateCheck.downloadSignatureURL("https://example.com/", server: server) == nil)
@@ -107,25 +107,22 @@ import Testing
         #expect(u.version == [9, 9, 9])
     }
 
-    /// The committed version file of each flavour parses and offers that flavour's DMG, and its committed signature
-    /// verifies with the embedded key. The signatures are made at release time (AGENTS.md, Release): a version file
-    /// without one is a known issue until then.
+    /// The committed version file of each flavour (the last release's: the release workflow writes the files of a
+    /// new release after these tests, docs/RELEASE.md) is signed with the embedded key, is not newer than this build,
+    /// and offers that release's DMG of the flavour.
     @Test(arguments: MacRufusFlavour.allCases) func committedVersionFileIsSigned(_ flavour: MacRufusFlavour) throws {
         let name = "update/macrufus_mac_\(flavour.rawValue).ver"
         let ver = try Data(contentsOf: Self.repo.appendingPathComponent(name))
-        if let sig = try? Data(contentsOf: Self.repo.appendingPathComponent(name + ".sig")) {
-            #expect(RufusUpdateCheck.isValidSignature(ver, signature: sig), "\(name).sig")
-        } else {
-            withKnownIssue("\(name) is signed at release time") { Issue.record("\(name).sig is missing") }
-        }
+        let sig = try Data(contentsOf: Self.repo.appendingPathComponent(name + ".sig"))
+        #expect(RufusUpdateCheck.isValidSignature(ver, signature: sig), "\(name).sig")
         let u = RufusUpdateCheck.parseUpdate(ver, arch: flavour.rawValue)
-        #expect(u.version == MacRufusVersion.parts.map { UInt16($0) })
-        let dmg = flavour.dmgName(version: MacRufusVersion.string)
-        #expect(u.downloadURL == "https://github.com/LeventeHogger/macrufus/releases/download/v\(MacRufusVersion.string)/\(dmg)")
-        // The signature of the DMG is published next to the version file, once the DMG is built
-        if let dsig = try? Data(contentsOf: Self.repo.appendingPathComponent("update/\(dmg).sig")) {
-            #expect(dsig.count == RufusUpdateCheck.signatureSize)
-        }
+        #expect(RufusUpdateCheck.toUInt64(u.version) <= RufusUpdateCheck.toUInt64(MacRufusVersion.parts.map { UInt16($0) }))
+        let release = MacRufusVersion.display(u.version)
+        let dmg = flavour.dmgName(version: release)
+        #expect(u.downloadURL == "https://github.com/LeventeHogger/macrufus/releases/download/v\(release)/\(dmg)")
+        // The signature of the DMG is published next to the version file
+        let dsig = try Data(contentsOf: Self.repo.appendingPathComponent("update/\(dmg).sig"))
+        #expect(dsig.count == RufusUpdateCheck.signatureSize)
         #expect(u.releaseNotes?.hasPrefix("{\\rtf1") == true)
         // Fido.ver is read without a signature, as in Rufus
         let fido = try Data(contentsOf: Self.repo.appendingPathComponent("update/Fido.ver"))
@@ -143,7 +140,7 @@ import Testing
         let modulus = try #require(Self.modulus(fromPKCS1: [UInt8](der)))
         let key = RufusSignature.rsaPublicKey(modulus: modulus)
         #expect(key != nil)
-        let data = Data("version = 4.17.0\n".utf8)
+        let data = Data("version = 4.17.1\n".utf8)
         let sig = try #require(SecKeyCreateSignature(priv, .rsaSignatureMessagePKCS1v15SHA256, data as CFData, &err) as Data?)
         #expect(sig.count == 256)
         #expect(RufusSignature.isValid(data, signature: sig, key: key))
@@ -313,7 +310,7 @@ import Testing
             return try Data(contentsOf: out)
         }
 
-        func install(_ dmg: Data, current: [UInt16] = [4, 16, 2445], log: @escaping (String) -> Void = { _ in }) throws(MacRufusSelfUpdate.Failure) {
+        func install(_ dmg: Data, current: [UInt16] = [4, 16, 2], log: @escaping (String) -> Void = { _ in }) throws(MacRufusSelfUpdate.Failure) {
             try MacRufusSelfUpdate.install(dmg: dmg, name: "Test-update.dmg", bundle: old, bundleID: "test.macrufus.selfupdate",
                                            current: current, forceUpdate: 0, log: log)
         }
@@ -329,12 +326,12 @@ import Testing
     @Test func installReplacesTheBundle() throws {
         let s = try Scratch()
         var lines: [String] = []
-        try s.install(try s.dmg(version: "4.17.0")) { lines.append($0) }
+        try s.install(try s.dmg(version: "4.17.1")) { lines.append($0) }
         #expect(s.marker == "new")
         let info = NSDictionary(contentsOf: s.old.appendingPathComponent("Contents/Info.plist"))
-        #expect(info?["CFBundleShortVersionString"] as? String == "4.17.0")
+        #expect(info?["CFBundleShortVersionString"] as? String == "4.17.1")
         #expect(s.leftovers.isEmpty)
-        #expect(lines.contains { $0.hasPrefix("Found Test.app 4.17.0") })
+        #expect(lines.contains { $0.hasPrefix("Found Test.app 4.17-1") })
         #expect(lines.contains { $0.hasPrefix("Replaced '") })
         #expect(lines.contains { $0.hasPrefix("Detached ") })
         try Shell.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", s.old.path])
@@ -354,17 +351,17 @@ import Testing
             #expect(s.marker == "old")
             #expect(s.leftovers.isEmpty)
         }
-        refused(try s.dmg(id: "other.app", version: "4.17.0"), "bundle identifier 'other.app'")
-        refused(try s.dmg(version: "4.16.2445"), "version 4.16.2445 is not newer than 4.16.2445")
-        refused(try s.dmg(version: "4.15.9999"), "version 4.15.9999 is not newer")
-        refused(try s.dmg(version: "4.17.0", tamper: true), "the code signature of 'Test.app' is invalid")
-        refused(try s.dmg(version: "4.17.0", flavour: .arm64), "'Test.app' is arm64 only, not universal as this one")
-        refused(try s.dmg(version: "4.17.0", mixed: true), "the executables of 'Test.app' are not of one architecture")
+        refused(try s.dmg(id: "other.app", version: "4.17.1"), "bundle identifier 'other.app'")
+        refused(try s.dmg(version: "4.16.2"), "version 4.16-2 is not newer than 4.16-2")
+        refused(try s.dmg(version: "4.15.9"), "version 4.15-9 is not newer")
+        refused(try s.dmg(version: "4.17.1", tamper: true), "the code signature of 'Test.app' is invalid")
+        refused(try s.dmg(version: "4.17.1", flavour: .arm64), "'Test.app' is arm64 only, not universal as this one")
+        refused(try s.dmg(version: "4.17.1", mixed: true), "the executables of 'Test.app' are not of one architecture")
         refused(Data("not a disk image".utf8), "could not attach 'Test-update.dmg'")
         #expect(Self.mountedTestVolumes().isEmpty)
     }
 
-    /// The release step (AGENTS.md): `MACRUFUS_TEST_RELEASE_DMG=<build/MacRufus-<version>-<flavour>.dmg of
+    /// The release step (AGENTS.md): `MACRUFUS_TEST_RELEASE_DMG=<build/MacRufus-<version>[_<flavour>].dmg of
     /// scripts/make-dmg.sh>`, signed with scripts/sign-update.sh, and `MACRUFUS_DEBUG_UPDATE_KEY=<modulus of the key
     /// that signed it>`. The signature is `update/<name>.sig` (or `MACRUFUS_TEST_RELEASE_SIG=<file>`), the one the
     /// update dialog checks, and the DMG holds an app of its flavour that Launch would install.
@@ -376,7 +373,7 @@ import Testing
         let dmg = try Data(contentsOf: URL(fileURLWithPath: path))
         let sig = try Data(contentsOf: env["MACRUFUS_TEST_RELEASE_SIG"].map { URL(fileURLWithPath: $0) }
                            ?? UpdateTests.repo.appendingPathComponent("update/\(name).sig"))
-        let flavour = try #require(MacRufusFlavour.allCases.first { name.hasSuffix("-\($0.rawValue).dmg") })
+        let flavour = try #require(MacRufusFlavour.allCases.reversed().first { name.hasSuffix(String($0.dmgName(version: "").dropFirst("MacRufus-".count))) })
         #expect(sig.count == RufusUpdateCheck.signatureSize)
         #expect(RufusUpdateCheck.isValidSignature(dmg, signature: sig))
         let (dir, mp) = try MacRufusSelfUpdate.attach(dmg, name: name)
@@ -386,7 +383,7 @@ import Testing
         var lines: [String] = []
         let older = MacRufusVersion.parts.map { UInt16($0) }.enumerated().map { $0.offset == 2 ? $0.element - 1 : $0.element }
         try MacRufusSelfUpdate.validate(app: app, bundleID: "io.github.leventehogger.macrufus", current: older, forceUpdate: 0, flavour: flavour) { lines.append($0) }
-        #expect(lines == ["Found MacRufus.app \(MacRufusVersion.string) (io.github.leventehogger.macrufus): code signature and architecture are valid ✓"])
+        #expect(lines == ["Found MacRufus.app \(MacRufusVersion.display) (io.github.leventehogger.macrufus): code signature and architecture are valid ✓"])
     }
 
     /// An update keeps the flavour of the running app: universal → universal and arm64 → arm64 install, a universal
@@ -394,7 +391,7 @@ import Testing
     @Test func installKeepsTheFlavour() throws {
         for f in [MacRufusFlavour.arm64, .x64] {
             let s = try Scratch(f)
-            try s.install(try s.dmg(version: "4.17.0", flavour: f))
+            try s.install(try s.dmg(version: "4.17.1", flavour: f))
             #expect(s.marker == "new")
             #expect(MacRufusSelfUpdate.flavour(app: s.old) == f)
         }
@@ -402,7 +399,7 @@ import Testing
                            (.x64, .arm64)] {
             let s = try Scratch(old)
             #expect(throws: MacRufusSelfUpdate.Failure.invalid("'Test.app' is \(new.name), not \(old.name) as this one")) {
-                try s.install(try s.dmg(version: "4.17.0", flavour: new))
+                try s.install(try s.dmg(version: "4.17.1", flavour: new))
             }
             #expect(s.marker == "old")
             #expect(s.leftovers.isEmpty)
@@ -413,7 +410,7 @@ import Testing
     @Test func readOnlyLocationFallsBack() throws {
         let s = try Scratch()
         chmod(s.apps.path, 0o555)
-        let dmg = try s.dmg(version: "4.17.0")
+        let dmg = try s.dmg(version: "4.17.1")
         #expect(throws: MacRufusSelfUpdate.Failure.cannotReplace("no write permission on '\(s.apps.path)'")) { try s.install(dmg) }
         #expect(s.marker == "old")
         // Running from the DMG itself: a read-only volume

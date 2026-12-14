@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: MacRufus version and build flavour
-      description: The first line of the Log window, e.g. "MacRufus universal 1.0.0 (port of Rufus 4.16.2445 for macOS)".
+      description: The first line of the Log window, e.g. "MacRufus universal 4.16-1 (port of Rufus 4.16.2445 for macOS)".
     validations:
       required: true
   - type: input

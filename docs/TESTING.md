@@ -663,7 +663,7 @@ shows a dialog only for Check Now.
 ```sh
 scripts/build-app.sh --test 1.0.0          # debug build, Info.plist version 1.0.0, id io.github.leventehogger.macrufus.test
 ditto build/MacRufus.app $S/Apps/MacRufus.app
-scripts/build-app.sh --test 1.0.1 && scripts/make-dmg.sh --skip-build # build/MacRufus-1.0.1-1-universal.dmg
+scripts/build-app.sh --test 1.0.1 && scripts/make-dmg.sh --skip-build # build/MacRufus-1.0-1.dmg
 ```
 
 - Test bundles are universal unless `--flavour arm64` or `--flavour x64` is given.

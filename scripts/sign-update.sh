@@ -4,7 +4,7 @@
 # private key.
 #
 # - A version file (update/macrufus_mac_<flavour>.ver) gets <file>.sig next to it.
-# - A release DMG (build/MacRufus-<version>-<n>-<flavour>.dmg) gets update/<file name>.sig in the repository, where the
+# - A release DMG (build/MacRufus-<version>[_<flavour>].dmg) gets update/<file name>.sig in the repository, where the
 #   update dialog fetches it (RufusUpdateCheck.downloadSignatureURL): the release page carries the DMGs only.
 #   `-o <dir>` writes the DMG signatures to <dir> instead (test servers, docs/TESTING.md).
 #

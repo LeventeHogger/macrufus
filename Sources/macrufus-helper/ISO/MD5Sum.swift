@@ -14,15 +14,12 @@ enum MD5Sum {
         var header = true
         func isHex(_ c: UInt8) -> Bool { (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x66) || (c >= 0x41 && c <= 0x46) }
         for f in modifiedFiles {
-            // strstr(md5_data, "/path")
-            let needle = Array(f.utf8)
-            guard let found = RufusParser.firstIndex(of: needle, in: md5) else { continue }
+            // GetMd5Entry(md5_data, "/path"): the whole path, not strstr() (Rufus c070e5a, after 4.16)
+            guard let pos = RufusHash.md5Entry(md5, path: f) else { continue }
             if header { log("Updating \(mdPath):"); header = false }
             log("● \(f)")
             var c = MD5Context()
             _ = try? t.v.read(String(f.dropFirst())) { c.update($0) }
-            var pos = found
-            while pos > 0 && md5[pos - 1] != 0x0A { pos -= 1 }
             var j = 0
             while j < 32 && pos + j < md5.count && isHex(md5[pos + j]) { j += 1 }
             if j < 32 {

@@ -14,25 +14,50 @@ MacRufus ships three flavors. Each has its own DMG:
 
 | Flavor | Architectures | DMG |
 |---|---|---|
-| universal (the main build) | arm64 and x86_64 | `MacRufus-<version>-1-universal.dmg` |
-| arm64 | arm64 only | `MacRufus-<version>-2-arm64.dmg` |
-| x64 | x86_64 only | `MacRufus-<version>-3-x64.dmg` |
+| universal (the main build) | arm64 and x86_64 | `MacRufus-<version>.dmg` |
+| arm64 | arm64 only | `MacRufus-<version>_arm64.dmg` |
+| x64 | x86_64 only | `MacRufus-<version>_x64.dmg` |
+
+`<version>` is the version as people read it, such as `4.16-1` (see [Versions](#versions)).
 
 An app updates only to its own flavor. It reads `update/macrufus_mac_<flavour>.ver` and installs only an app of that
 flavor (`MacRufusFlavour`, `RufusCore/Update.swift`).
 
-GitHub lists release assets by name. The numbers in the DMG names keep the universal DMG first and the x64 DMG last
-(`MacRufusFlavour.dmgName`).
+GitHub lists release assets by name. The universal DMG has the plain name, and `.` sorts before `_`, so it comes
+first (`MacRufusFlavour.dmgName`).
+
+## Versions
+
+A version is the Rufus release MacRufus ports, then the MacRufus release of that port: `4.16-1`, `4.16-2`, then
+`4.17-1` after Rufus 4.17 is ported.
+
+| Where | Form | Example |
+|---|---|---|
+| Window title, About box, log, update dialog, tag, release, DMG names | `<Rufus major>.<Rufus minor>-<revision>` | `4.16-1` |
+| `CFBundleShortVersionString`, `version` in the `.ver` files | `<Rufus major>.<Rufus minor>.<revision>` | `4.16.1` |
+| `CFBundleVersion` | `<Rufus build>.<revision>` | `2445.1` |
+
+The machine form uses dots only: macOS wants dot-separated integers, and the update check reads the version as Rufus'
+`parse_update()` does. Every 4.x version is newer than the first release, 1.0.0, so 1.0.0 updates normally.
+
+`Sources/RufusCore/Version.swift` sets only `MacRufusVersion.revision`. Everything else comes from
+`RufusBaseVersion`, which a test keeps equal to `UPSTREAM`.
 
 ## Release steps
 
-1. **Set the version.**
-   - Raise `MacRufusVersion` in `Sources/RufusCore/Version.swift`. This is MacRufus' own major.minor.patch.
-   - When porting a new Rufus release, also update `RufusBaseVersion` there and `UPSTREAM`. See
-     [UPSTREAM.md](UPSTREAM.md).
-   - Add the release to [CHANGELOG.md](../CHANGELOG.md), with its date and the Rufus release it is based on.
+A release is published by the [release workflow](../.github/workflows/release.yml), as github-actions[bot], when its
+tag is pushed. The steps before the tag are checks on your own Mac.
 
-2. **Build and test.** The last command runs the x86_64 tests under Rosetta.
+1. **Set the version.**
+   - Raise `MacRufusVersion.revision` in `Sources/RufusCore/Version.swift`.
+   - When porting a new Rufus release, update `RufusBaseVersion` there and `UPSTREAM` instead, and set the revision
+     back to 1. See [UPSTREAM.md](UPSTREAM.md).
+   - Add the release to [CHANGELOG.md](../CHANGELOG.md) as `## [<version>] - <date>`, with the Rufus release it is
+     based on, and its link at the bottom. The release notes on GitHub and in the update dialog are made from this
+     section (`scripts/release-files.py`), so write it for users.
+
+2. **Build and test** on Apple silicon. CI runs on Intel runners only, so `swift test` here is the only run of the
+   arm64 tests. The last command runs the x86_64 tests under Rosetta.
 
    ```sh
    swift build -c release --arch arm64
@@ -41,10 +66,10 @@ GitHub lists release assets by name. The numbers in the DMG names keep the unive
    scripts/test-x86_64.sh
    ```
 
-3. **Make the DMGs.**
+3. **Make the DMGs** and check them.
 
    ```sh
-   scripts/make-dmg.sh --all      # build/MacRufus-<version>-{1-universal,2-arm64,3-x64}.dmg
+   scripts/make-dmg.sh --all      # build/MacRufus-<version>{,_arm64,_x64}.dmg
    ```
 
    - Check the output for a warning about the minimum macOS version.
@@ -58,49 +83,46 @@ GitHub lists release assets by name. The numbers in the DMG names keep the unive
 
    See [TESTING.md](TESTING.md#running-the-helper-on-an-image).
 
-5. **Sign the DMGs.**
+5. **Push to `main`** and wait for a green CI run.
+
+6. **Push the tag** on the tip of `main`:
 
    ```sh
-   scripts/sign-update.sh build/MacRufus-<version>-*.dmg
+   git tag "v$(scripts/version.sh)" && git push origin "v$(scripts/version.sh)"
    ```
 
-   This writes `update/MacRufus-<version>-<n>-<flavour>.dmg.sig`. The update dialog fetches these signatures from
-   the update server, not from the release page.
+   The release workflow then:
+   1. runs the CI jobs again, which build and test the three DMGs,
+   2. checks that the tag is `v<version>` of `Version.swift` and on the tip of `main`,
+   3. writes and signs the update files (`scripts/release-files.sh`): the three `.ver` files from CHANGELOG.md and
+      `update/<DMG name>.sig` for each DMG,
+   4. creates the GitHub release `v<version>` with the three DMGs of step 1,
+   5. commits the update files to `main`. The apps find the release from this moment.
 
-6. **Publish the GitHub release** `v<version>`, with the three DMGs and nothing else.
-   - The release page shows the SHA-256 digest of each asset. README.md points users to these digests.
-   - The `.sha256` files that `make-dmg.sh` writes stay local.
-   - The app is ad-hoc signed and not notarized. The release notes should point to the Gatekeeper steps in
-     [README.md](../README.md#install).
-   - Keep `build/MacRufus-<version>-<flavour>.dSYMs`, but do not publish them. The shipped binaries are stripped,
-     so crash reports of the release are symbolicated with these files:
+   If a step fails, nothing after it happens. Fix the cause, delete the tag (and the release, if it was created),
+   and push the tag again.
 
-     ```sh
-     atos -arch <arm64|x86_64> -o <dSYM> -l <load address> <address>
-     ```
+7. **Pull** the workflow's commit before the next change: `git pull`.
 
-7. **Update the version files.**
-   1. Update the three `update/macrufus_mac_<flavour>.ver` files. They use Rufus' `.ver` format: the version, then
-      `download_url` and `download_url_<flavour>` pointing to that flavor's DMG, then RTF `release_notes`.
-   2. Sign them:
+The run of the release workflow keeps the dSYMs of the three builds for 90 days (artifact `MacRufus-dSYMs`). The
+shipped binaries are stripped, so crash reports of the release are symbolicated with these files:
 
-      ```sh
-      scripts/sign-update.sh update/macrufus_mac_*.ver
-      ```
+```sh
+atos -arch <arm64|x86_64> -o <dSYM> -l <load address> <address>
+```
 
-   3. Check the signatures. The test reports a missing signature as a known issue.
+The release page shows the SHA-256 digest of each DMG, and README.md points users to these digests. The app is
+ad-hoc signed and not notarized; the release notes point to the Gatekeeper steps in
+[README.md](../README.md#install).
 
-      ```sh
-      swift test --filter committedVersionFileIsSigned
-      ```
-
-   4. Commit the `.ver` files, their `.sig` files and the DMG signatures from step 5 to `main`.
-
-The update check reads `update/` from raw.githubusercontent.com (`RufusUpdateCheck.serverURL`). It therefore works
-only while the repository is public. See [Checking the live update path](#checking-the-live-update-path).
+`scripts/release-files.sh` also works locally, with the key of your own Mac, for a test server
+([TESTING.md](TESTING.md#self-update-end-to-end)) or a release by hand.
 
 `update/Fido.ver` names the Fido release that enables the ISO download. As Rufus does with its own `Fido.ver`, the
 app reads it without checking a signature.
+
+The update check reads `update/` from raw.githubusercontent.com (`RufusUpdateCheck.serverURL`). It therefore works
+only while the repository is public. See [Checking the live update path](#checking-the-live-update-path).
 
 **Launch** in the update dialog installs the app found at the root of the DMG in place of the running app. The DMG
 must therefore keep the layout that `make-dmg.sh` creates, and the app must keep its bundle identifier.
@@ -108,6 +130,8 @@ must therefore keep the layout that `make-dmg.sh` creates, and the app must keep
 ## The update signing key
 
 - The key is RSA-2048. It is never stored in the repository.
+- The release workflow reads it from the `MACRUFUS_SIGNING_KEY` secret of the `release` environment. Only `v*` tags
+  can deploy to that environment, so pull requests and the CI jobs never see the key.
 - `sign-update.sh` reads it from `$MACRUFUS_SIGNING_KEY`, or from `~/.config/macrufus/update-signing-key.pem`.
 - Its public half is `RufusUpdateCheck.modulus`.
 - To replace the key, ship a release that embeds the new public key, signed with the old key.

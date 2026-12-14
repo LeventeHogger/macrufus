@@ -22,7 +22,7 @@ public enum Net {
     /// The default agent of GetInternetSession(): "Rufus/%d.%d.%d (Windows NT %lu.%lu%s)".
     public static var userAgent: String {
         let v = ProcessInfo.processInfo.operatingSystemVersion
-        return "MacRufus/\(MacRufusVersion.string) (macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion))"
+        return "MacRufus/\(MacRufusVersion.display) (macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion))"
     }
 
     public struct Response: Sendable {

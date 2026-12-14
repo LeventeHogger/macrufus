@@ -68,8 +68,8 @@ final class NewVersionDialog: RufusDialog {
         super.init(title: t("IDD_NEW_VERSION").replacingOccurrences(of: "Rufus", with: "MacRufus"), layout: RufusDialogLayout.newVersion(),
                    closable: true, rtl: loc.rtl)
         // MacRufus versions are major.minor.patch, not Rufus' major.minor (Build n)
-        place(label(loc.versionMsg(18, version: MacRufusVersion.string), rtl: rtl), "IDC_YOUR_VERSION")
-        place(label(loc.versionMsg(19, version: update.version.map(String.init).joined(separator: ".")), rtl: rtl),
+        place(label(loc.versionMsg(18, version: MacRufusVersion.display), rtl: rtl), "IDC_YOUR_VERSION")
+        place(label(loc.versionMsg(19, version: MacRufusVersion.display(update.version)), rtl: rtl),
               "IDC_LATEST_VERSION")
         place(label(t("IDS_NEW_VERSION_AVAIL_TXT"), rtl: rtl), "IDS_NEW_VERSION_AVAIL_TXT")
         let link = WinHyperlink()

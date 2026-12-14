@@ -5,15 +5,19 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # The release workflow runs these jobs first and publishes the DMGs they built and tested
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   build-and-test:
-    # Apple silicon runner; the x86_64 tests run natively in the test-intel job
-    runs-on: macos-15
-    timeout-minutes: 60
+    # Builds the release (both architectures) on an Intel runner: hosted arm64 runners are often not allocated at all
+    # (actions/runner-images#15291), so the arm64 tests run on the release Mac (docs/RELEASE.md).
+    runs-on: macos-15-intel
+    # Intel runners are slow: the three release builds alone take about half an hour
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
 
@@ -27,11 +31,6 @@ jobs:
 
       - name: Build (debug)
         run: swift build
-
-      - name: Build (release, both architectures)
-        run: |
-          swift build -c release --arch arm64
-          swift build -c release --arch x86_64
 
       - name: Test
         run: swift test
@@ -51,27 +50,14 @@ jobs:
         with:
           name: MacRufus-dmg
           path: |
-            build/MacRufus-*-universal.dmg
-            build/MacRufus-*-arm64.dmg
-            build/MacRufus-*-x64.dmg
+            build/MacRufus-*.dmg
             build/MacRufus-*.dmg.sha256
           if-no-files-found: error
 
-  test-intel:
-    # The x86_64 build and tests on Intel hardware, with the same Xcode
-    runs-on: macos-15-intel
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Toolchain
-        run: |
-          sudo xcode-select -s /Applications/Xcode_16.4.app
-          sw_vers
-          uname -m
-          swift --version
-
-      - name: Build and test
-        run: |
-          swift build
-          swift test
+      # The symbols of the shipped (stripped) binaries, to symbolicate crash reports of a release built here
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MacRufus-dSYMs
+          path: build/MacRufus-*.dSYMs
+          retention-days: 90
+          if-no-files-found: error

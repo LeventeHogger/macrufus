@@ -78,7 +78,8 @@ The report also lists:
 
 5. **Update the version references.**
    - `UPSTREAM`: tag, commit, version and Fido tag.
-   - `Version.swift`: `RufusBaseVersion`, and a new `MacRufusVersion`.
+   - `Version.swift`: `RufusBaseVersion`, and `MacRufusVersion.revision` back to 1 (the release becomes
+     `<new Rufus release>-1`, see [RELEASE.md](RELEASE.md#versions)).
    - The `Rufus 4.x` references in the Markdown files: README.md, THIRD_PARTY_NOTICES.md, the pages in `docs/`
      and the `VENDOR.md` files. To find the references:
 

@@ -224,7 +224,7 @@ final class AppController: NSObject, NSTextFieldDelegate {
         installLocalDbxHook()
         installSleepWakeLog()
         // APPLICATION_ARCH: the flavour of this build
-        uprintf("MacRufus \(MacRufusFlavour.running.rawValue) \(MacRufusVersion.string) (port of Rufus \(RufusBaseVersion.string) for macOS)")
+        uprintf("MacRufus \(MacRufusFlavour.running.rawValue) \(MacRufusVersion.display) (port of Rufus \(RufusBaseVersion.string) for macOS)")
         // Display a notice if running x86 emulation on ARM (rufus.c): the x86_64 slice under Rosetta
         var translated: Int32 = 0
         var size = MemoryLayout<Int32>.size

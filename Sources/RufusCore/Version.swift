@@ -1,18 +1,30 @@
 import Foundation
 
-/// MacRufus' own version (major.minor.patch). This is the only place it is defined: scripts/build-app.sh reads it
-/// for Info.plist and the disk image name, and the update check compares it with the version files in `update/`.
+/// MacRufus' version: the Rufus release it ports, then MacRufus' own release of that port, as Linux packages
+/// number theirs. People read "4.16-1" (`display`); Info.plist and the update files carry the same three numbers as
+/// "4.16.1" (`string`), because macOS and Rufus' version parsing (parse_update) want dot-separated integers. Only
+/// `revision` is set here: the rest comes from RufusBaseVersion, so that the two cannot disagree.
+/// scripts/build-app.sh reads both values from this file.
 public enum MacRufusVersion {
-    static let release = "1.0.0"
+    /// The MacRufus release of this port of RufusBaseVersion. Starts again at 1 when a new Rufus release is ported.
+    static let revision = 1
+    /// "4.16.1": CFBundleShortVersionString and the `version` of the update files
     public static let string: String = {
         #if DEBUG
         // Test bundles of `scripts/build-app.sh --test <version>` (update tests): the version of their Info.plist
         if let v = Bundle.main.object(forInfoDictionaryKey: "MacRufusTestVersion") as? String { return v }
         #endif
-        return release
+        return "\(RufusBaseVersion.release).\(revision)"
     }()
-    /// major, minor, patch: compared as Rufus compares its rufus_version[] (RufusUpdateCheck.toUInt64)
+    /// Rufus major, Rufus minor, revision: compared as Rufus compares its rufus_version[] (RufusUpdateCheck.toUInt64)
     public static var parts: [Int] { string.split(separator: ".").map { Int($0) ?? 0 } }
+    /// "4.16-1": the window title, About box, log, update dialog, release and DMG names
+    public static var display: String { display(parts) }
+    /// [4, 16, 1] → "4.16-1"
+    public static func display<T: BinaryInteger>(_ parts: [T]) -> String {
+        let p = parts.map(String.init)
+        return p.count == 3 ? "\(p[0]).\(p[1])-\(p[2])" : p.joined(separator: ".")
+    }
 }
 
 /// The Rufus release MacRufus is a port of. UPSTREAM pins the same release by tag and commit (docs/UPSTREAM.md); a

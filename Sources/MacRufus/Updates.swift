@@ -319,7 +319,7 @@ extension AppController {
 
                 let u = update
                 vuprintf("UPDATE DATA:")
-                vuprintf("  version: \(u.version[0]).\(u.version[1]).\(u.version[2]) (\(channel[k]))")
+                vuprintf("  version: \(MacRufusVersion.display(u.version)) (\(channel[k]))")
                 vuprintf("  platform_min: \(u.platformMin[0]).\(u.platformMin[1])")
                 vuprintf("  url: \(u.downloadURL ?? "(null)")")
 

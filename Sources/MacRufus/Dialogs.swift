@@ -571,7 +571,7 @@ final class AboutDialog: RufusDialog {
         place(bsv, "IDC_ABOUT_BLURB")
         // Additional copyrights; the MacRufus port credits go first (the blurb keeps Rufus' twelve lines)
         let rtf = (Res.url("loc/copyrights.txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }) ?? ""
-        let cr = loc.extra("about_port", .s(MacRufusVersion.string), .s(RufusBaseVersion.string)) + "\n" + loc.extra("about_icons") + "\n\n" + rtf
+        let cr = loc.extra("about_port", .s(MacRufusVersion.display), .s(RufusBaseVersion.string)) + "\n" + loc.extra("about_icons") + "\n\n" + rtf
         let crText = NSMutableAttributedString(string: cr, attributes: [.font: WinText.base(Win.dialogFont), .foregroundColor: Win.text])
         Self.autoURLDetect(crText)
         let (csv, _) = textBox(crText, background: { Theme.dark ? Theme.color(.control) : Win.face }, edge: .staticEdge, rtl: loc.rtl)

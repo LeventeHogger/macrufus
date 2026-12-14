@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the app and packages it as build/MacRufus-<version>-<n>-<flavour>.dmg, plus a .sha256 checksum file (for CI
+# Builds the app and packages it as build/MacRufus-<version>[_<flavour>].dmg, plus a .sha256 checksum file (for CI
 # and local checks; the release page shows its own SHA-256 digest of each asset, so it is not published).
 #
 # Usage: scripts/make-dmg.sh [--flavour universal|arm64|x64 | --all] [--skip-build]
@@ -31,15 +31,18 @@ fi
 APP=build/MacRufus.app
 [[ -d "$APP" ]] || { echo "error: $APP not found" >&2; exit 1; }
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
+# "4.16.1" in Info.plist is MacRufus 4.16-1 (MacRufusVersion.display)
+VERSION=${VERSION%.*}-${VERSION##*.}
 # The flavour of the app itself, as the app determines it at run time (MacRufusFlavour)
 case "$(lipo -archs "$APP/Contents/MacOS/MacRufus" | tr ' ' '\n' | sort | xargs)" in
-  "arm64 x86_64") FLAVOUR=universal; N=1 ;;
-  arm64) FLAVOUR=arm64; N=2 ;;
-  x86_64) FLAVOUR=x64; N=3 ;;
+  "arm64 x86_64") FLAVOUR=universal; SUFFIX= ;;
+  arm64) FLAVOUR=arm64; SUFFIX=_arm64 ;;
+  x86_64) FLAVOUR=x64; SUFFIX=_x64 ;;
   *) echo "error: $APP has an unexpected architecture: $(lipo -archs "$APP/Contents/MacOS/MacRufus")" >&2; exit 1 ;;
 esac
-# The number keeps the release page, which lists assets by name, in this order (MacRufusFlavour.dmgName)
-DMG=build/MacRufus-$VERSION-$N-$FLAVOUR.dmg
+# The universal build has the plain name, so it comes first on the release page, which lists assets by name
+# (MacRufusFlavour.dmgName)
+DMG=build/MacRufus-$VERSION$SUFFIX.dmg
 STAGE=build/dmg
 
 rm -rf "$STAGE" "$DMG" "$DMG.sha256"

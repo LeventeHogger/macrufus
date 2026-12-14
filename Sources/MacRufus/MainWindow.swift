@@ -66,7 +66,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 500), styleMask: [.titled, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
         super.init()
-        window.title = "MacRufus \(MacRufusVersion.string)"
+        window.title = "MacRufus \(MacRufusVersion.display)"
         window.isReleasedWhenClosed = false
         window.delegate = self
         content.role = .face

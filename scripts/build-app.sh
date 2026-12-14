@@ -11,9 +11,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 
-# The version lives in one place: Sources/RufusCore/Version.swift
-VERSION=$(sed -n 's/.*static let release = "\([0-9.]*\)".*/\1/p' Sources/RufusCore/Version.swift)
-[[ -n "$VERSION" ]] || { echo "error: cannot read the version from Sources/RufusCore/Version.swift" >&2; exit 1; }
+# The version lives in one place, Sources/RufusCore/Version.swift (scripts/version.sh). Info.plist gets "4.16.1"
+# (CFBundleShortVersionString, what the update check compares) and "2445.1" (CFBundleVersion: the Rufus build);
+# people read "4.16-1" (DISPLAY_VERSION).
+VERSION=$(scripts/version.sh --machine)
+BUILD=$(scripts/version.sh --build)
 CONFIG=release
 BUNDLE_ID=io.github.leventehogger.macrufus
 TEST_KEY=
@@ -25,13 +27,14 @@ while [[ $# -gt 0 ]]; do
     --install) INSTALL=1; shift ;;
     --test)
       [[ "${2:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: $0 --test <major.minor.build>" >&2; exit 2; }
-      VERSION=$2 CONFIG=debug BUNDLE_ID=io.github.leventehogger.macrufus.test
+      VERSION=$2 BUILD=$2 CONFIG=debug BUNDLE_ID=io.github.leventehogger.macrufus.test
       # Read by MacRufusVersion in debug builds only
       TEST_KEY="<key>MacRufusTestVersion</key><string>$VERSION</string>"
       shift 2 ;;
     *) echo "usage: $0 [--flavour universal|arm64|x64] [--install | --test <version>]" >&2; exit 2 ;;
   esac
 done
+DISPLAY_VERSION=${VERSION%.*}-${VERSION##*.}
 case "$FLAVOUR" in
   universal) ARCHS=(arm64 x86_64) ;;
   arm64) ARCHS=(arm64) ;;
@@ -63,7 +66,7 @@ mkdir -p "$APP/Contents/MacOS" "$RES/licenses/wimlib"
 # Shipped without symbols (half of each binary). The dSYMs of this build (with every slice) stay next to the app, to
 # symbolicate crash reports of this release. The toolchain's rpaths go too: nothing loads from @rpath, and the root
 # helper must not search other directories (the check below fails the build if a binary ever needs one).
-DSYMS=build/MacRufus-$VERSION-$FLAVOUR.dSYMs
+DSYMS=build/MacRufus-$DISPLAY_VERSION-$FLAVOUR.dSYMs
 rm -rf "$DSYMS"; mkdir -p "$DSYMS"
 for f in MacRufus macrufus-helper; do
   exe=$APP/Contents/MacOS/$f
@@ -146,7 +149,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>$TEST_KEY
+  <key>CFBundleVersion</key><string>$BUILD</string>$TEST_KEY
   <key>LSMinimumSystemVersion</key><string>$MIN</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -166,7 +169,7 @@ PLIST
 codesign --force -s - "$APP/Contents/MacOS/macrufus-helper"
 codesign --force -s - "$APP"
 codesign --verify --deep --strict "$APP"
-echo "Built $APP ($FLAVOUR: $(lipo -archs "$APP/Contents/MacOS/MacRufus"), version $VERSION, macOS $MIN or later${TEST_KEY:+, debug test bundle $BUNDLE_ID})"
+echo "Built $APP ($FLAVOUR: $(lipo -archs "$APP/Contents/MacOS/MacRufus"), version $DISPLAY_VERSION, macOS $MIN or later${TEST_KEY:+, debug test bundle $BUNDLE_ID})"
 
 if [[ -n "$INSTALL" ]]; then
   rm -rf /Applications/MacRufus.app

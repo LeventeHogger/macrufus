@@ -58,6 +58,10 @@ Writing to a drive asks for an administrator password. A helper then runs as roo
 is installed, and nothing keeps running afterwards.
 
 MacRufus updates itself from the releases of this repository. Every update is verified with a signature.
+
+**Versions.** A version names the Rufus release it is based on: MacRufus 4.16-2 is the second MacRufus release
+based on Rufus 4.16. The number after the dash starts again at 1 with each new Rufus release. MacRufus 1.0.0 was
+the first release, based on Rufus 4.16.
 [Using MacRufus](docs/USAGE.md) explains the administrator prompt, permissions and updates.
 
 ## Building
