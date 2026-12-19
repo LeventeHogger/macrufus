@@ -10,7 +10,7 @@ struct DiskPrep {
     /// format.c ClearMBRGPT(): zero 8 MB at the start and 1 MB at the end of the drive.
     /// `checkCancel: false` when the operation is already ending (the bad blocks failure path).
     func clearMBRGPT(_ dev: RawDevice, checkCancel: Bool = true) throws {
-        e.info("MSG_224")
+        e.infoDebug("MSG_224")
         let top = Int(RufusPartitionPlan.maxSectorsToClear * dev.sectorSize)
         let zero = UnsafeMutableRawBufferPointer.allocate(byteCount: top, alignment: 16384)
         defer { zero.deallocate() }
@@ -38,7 +38,7 @@ struct DiskPrep {
     /// drive.c CreatePartition(): zero each partition's first 8 MB, write UEFI:NTFS, write the tables.
     func createPartition(_ dev: RawDevice, plan: RufusPartitionPlan, uefiNTFSImage: Data?, mbrUEFIMarker: Bool) throws {
         let names = ["MBR", "GPT", "SFD"]
-        e.info("MSG_238", [names[Int(plan.style.rawValue)]])
+        e.infoDebug("MSG_238", [names[Int(plan.style.rawValue)]])
         guard plan.style != .sfd else { return }
         let clear = Int(RufusPartitionPlan.maxSectorsToClear * dev.sectorSize)
         let zero = UnsafeMutableRawBufferPointer.allocate(byteCount: clear, alignment: 16384)

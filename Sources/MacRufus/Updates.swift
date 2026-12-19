@@ -157,12 +157,14 @@ extension AppController {
         // Get the active Secure Boot certificate thumbprints
         (n, d) = await downloadToFileOrBuffer(base + "sb_active.txt", file: nil, progress: nil, maxBuffer: maxList)
         if n != 0 && n <= UInt64(maxList) {
-            uprintf("Found \(SecureBootInfo.setRemoteThumbprints(d, revoked: false)) active Secure Boot certificate entries from remote")
+            let i = SecureBootInfo.setRemoteThumbprints(d, revoked: false)
+            if i > 0 { uprintf("Found \(i) active Secure Boot certificate entries from remote") }
         }
         // Get the revoked Secure Boot certificate thumbprints
         (n, d) = await downloadToFileOrBuffer(base + "sb_revoked.txt", file: nil, progress: nil, maxBuffer: maxList)
         if n != 0 && n <= UInt64(maxList) {
-            uprintf("Found \(SecureBootInfo.setRemoteThumbprints(d, revoked: true)) revoked Secure Boot certificate entries from remote")
+            let i = SecureBootInfo.setRemoteThumbprints(d, revoked: true)
+            if i > 0 { uprintf("Found \(i) revoked Secure Boot certificate entries from remote") }
         }
 
         let (len, loc) = await downloadToFileOrBuffer(Self.updateServerURL + "Fido.ver", file: nil, progress: nil, maxBuffer: 4 * 1024 - 1)

@@ -14,6 +14,7 @@ struct RufusFileSystems: FileSystemComponent {
         f.forceLargeFAT32 = ctx.job.forceLargeFAT32
         f.enableFileIndexing = ctx.job.enableFileIndexing
         f.useVDS = ctx.job.useVDS
+        f.udfVersion = ctx.job.udfVersion ?? 0
         f.fixedMedia = ctx.job.fixedMedia ?? false
         if let b = boot { f.writePBR = { dev in try b.writePBR(ctx, partitionDevice: dev) } }
         return f

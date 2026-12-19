@@ -329,6 +329,11 @@ public final class Localization: @unchecked Sendable {
     public func render(id: String, args: [String]) -> String {
         let a: [CArg] = args.map { s in
             if s.hasPrefix("@MSG_"), let n = Int(s.dropFirst(5)) { return .s(msg(n)) }
+            // "@MSG_011|3|1|0|2": a message with arguments of its own, as lmprintf() nested in lmprintf()
+            if s.hasPrefix("@MSG_"), case let f = s.dropFirst(5).split(separator: "|", omittingEmptySubsequences: false),
+               f.count > 1, let n = Int(f[0]) {
+                return .s(msg(n, args: Localization.coerce(format(n) ?? "", f.dropFirst().map { .s(String($0)) })))
+            }
             return .s(s)
         }
         if id.hasPrefix("MSG_"), let n = Int(id.dropFirst(4)) {
@@ -340,6 +345,19 @@ public final class Localization: @unchecked Sendable {
             return extra(String(id.dropFirst(9)), args: a)
         }
         return CFormat.format(id, a)
+    }
+
+    /// The English text of a helper message, which PrintInfoDebug() and PrintStatusDebug() add to the log
+    /// (localization.c:526-540, default_msg_table)
+    public func renderEnglish(id: String, args: [String]) -> String {
+        guard id.hasPrefix("MSG_"), let n = Int(id.dropFirst(4)), let f = english.messages[n] ?? format(n) else {
+            return render(id: id, args: args)
+        }
+        let a: [CArg] = args.map { s in
+            if s.hasPrefix("@MSG_"), let m = Int(s.dropFirst(5)) { return .s(english.messages[m] ?? msg(m)) }
+            return .s(s)
+        }
+        return CFormat.format(f, Localization.coerce(f, a))
     }
 
     /// Converts string arguments to numbers where the format string expects %d/%u/%x/%f.
@@ -536,6 +554,18 @@ public enum MacRufusStrings {
 
     /// Abort/Retry/Ignore: Rufus takes them from Windows (user32.dll.mui 802/803/804). These are the
     /// labels a Windows message box of that language shows (without the & accelerator).
+    /// The labels of the system's UI language, as Rufus loads them from that language's user32.dll.mui
+    /// (stdlg.c:676-682), whatever language Rufus itself is set to
+    public static func abortRetryIgnoreLabels(systemLanguage: String = Localization.systemUILanguage().name)
+        -> (String, String, String) {
+        if let l = abortRetryIgnore[systemLanguage] { return l }
+        let lang = systemLanguage.split(separator: "-").first.map(String.init) ?? ""
+        if let k = abortRetryIgnore.keys.sorted().first(where: { $0.split(separator: "-").first.map(String.init) == lang }) {
+            return abortRetryIgnore[k]!
+        }
+        return ("Abort", "Retry", "Ignore")
+    }
+
     public static let abortRetryIgnore: [String: (String, String, String)] = [
         "en-US": ("Abort", "Retry", "Ignore"),
         "ar-SA": ("إيقاف", "إعادة المحاولة", "تجاهل"),

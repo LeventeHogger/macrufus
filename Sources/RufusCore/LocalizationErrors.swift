@@ -62,6 +62,7 @@ extension Localization {
         case 87: return "The parameter is incorrect."                                       // ERROR_INVALID_PARAMETER
         case 0x5B4: return "This operation returned because the timeout period expired."   // ERROR_TIMEOUT
         case 112: return "There is not enough space on the disk."                           // ERROR_DISK_FULL
+        case 183: return "Cannot create a file when that file already exists."              // ERROR_ALREADY_EXISTS
         case 223: return "The file size exceeds the limit allowed and cannot be saved."
         case 1167: return "The device is not connected."                                    // ERROR_DEVICE_NOT_CONNECTED
         case 1168: return "Element not found."

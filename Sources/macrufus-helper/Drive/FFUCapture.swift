@@ -201,12 +201,13 @@ enum NTFSBitmap {
             let type = UInt32(le(r, a, 4)), len = Int(le(r, a + 4, 4))
             if type == 0xFFFF_FFFF || len < 16 || a + len > r.count { break }
             if type == 0x80 && r[a + 9] == 0 {         // unnamed $DATA
-                guard let size = Int(exactly: le(r, a + 0x30, 8)) else { return nil }
                 guard r[a + 8] != 0 else {             // resident
                     let vo = Int(le(r, a + 0x14, 2)), vl = Int(le(r, a + 0x10, 4))
                     guard a + vo + vl <= r.count else { return nil }
                     return (cs, Array(r[(a + vo)..<(a + vo + vl)]))
                 }
+                // The real size is a field of the non-resident form only
+                guard a + 0x38 <= r.count, let size = Int(exactly: le(r, a + 0x30, 8)) else { return nil }
                 guard size > 0, size <= 512 * Int(MB), UInt64(size) * 8 >= totalClusters else { return nil }
                 var p = a + Int(le(r, a + 0x20, 2))
                 var lcn: Int64 = 0

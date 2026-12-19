@@ -3,4 +3,6 @@
 rufus_tag=v4.16
 rufus_version=4.16.2445
 rufus_commit=bed2c33669048a432c7135441d8cbcae72fd315f
+# Rufus' fixes after that release are ported up to this commit of its master branch (docs/UPSTREAM.md)
+rufus_ported=067e3d382aac96a122e6d7890faea751a982d010
 fido_tag=v1.72

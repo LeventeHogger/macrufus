@@ -53,6 +53,7 @@ final class AppController: NSObject, NSTextFieldDelegate {
 
     // Cheat modes (rufus.c globals)
     var detectFakes = true, useRufusMBR = true, preserveTimestamps = false, enableNTFSCompression = false
+    var userDeletedRufusDir = false              // user_deleted_rufus_dir
     var enableFileIndexing = false, expertMode = false, extraHashes = false, sizeCheck = true, persistentLog = false
     var usbDebug = false, lockDrive = true, enableVMDK = false, threadPriority: Int32 = RufusSettings.threadPriorityAboveNormal
     var zeroDrive = false, fastZeroing = false
@@ -91,7 +92,6 @@ final class AppController: NSObject, NSTextFieldDelegate {
     /// The message of the running UpdateProgressWithInfo() accounting: a new one restarts it
     var lastInfoKey = ""
     /// The ISOHybrid prompt already offered ISO → ESP (BootCheckThread)
-    var espAsked = false
     var runner: HelperRunner?
     var cancelPrompt: NotificationDialog?
     var altAlone = false
@@ -203,6 +203,7 @@ final class AppController: NSObject, NSTextFieldDelegate {
         devOpts.useFakeUnits = !s.bool(K.useProperSizeUnits)
         devOpts.enableVHDs = !s.bool(K.disableVHDs)
         devOpts.excludedDisks = RufusDevices.excludedDisks()
+        devOpts.ignoreVidPid = (1...8).map { UInt32(bitPattern: s.int32(String(format: "IgnoreUsb%02d", $0))) }
         wueMask = s.restoredWUEMask()
     }
 
@@ -327,6 +328,11 @@ final class AppController: NSObject, NSTextFieldDelegate {
     // MARK: Rendering
 
     func render(relayout: Bool = false) {
+        if !ui.pendingLog.isEmpty {
+            let lines = ui.pendingLog
+            ui.pendingLog = []
+            lines.forEach { uprintf($0) }
+        }
         if relayout { win.relayout(ui: ui); logWin?.layout(height: win.layout.clientSize.height) }
         win.render(ui, devices: devices)
     }
@@ -349,7 +355,8 @@ final class AppController: NSObject, NSTextFieldDelegate {
     /// rufus.log on exit (append when the persistent log is on), from applicationWillTerminate: CLOSE, the
     /// window's close box and Quit (Cmd-Q) all end there.
     func saveLogOnExit() {
-        guard let text = logWin?.content, !text.isEmpty else { return }
+        // Not after Alt-D, which would create the folder again (rufus.c:2382)
+        guard !userDeletedRufusDir, let text = logWin?.content, !text.isEmpty else { return }
         let dir = appDataDir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let u = dir.appendingPathComponent("rufus.log")
@@ -439,15 +446,18 @@ final class AppController: NSObject, NSTextFieldDelegate {
             raw = raw.filter { $0.isVHD && $0.bsdName == only }
         }
         #endif
-        devices = RufusDevices.build(raw, options: devOpts, loc: loc)
-        if usbDebug { for d in devices { uprintf("Device '\(d.name)' (\(d.bsdName)) size \(d.size)") } }
+        devOpts.usbDebug = usbDebug
+        devices = RufusDevices.build(raw, options: devOpts, loc: loc) { [weak self] in self?.uprintf($0) }
         var idx = devices.isEmpty ? -1 : 0
         if let b = bsd, let i = devices.firstIndex(where: { $0.bsdName == b }) { idx = i }
         deviceSelected(idx)
     }
 
     func deviceSelected(_ idx: Int) {
+        // PrintStatusDebug() (rufus.c:2493): the English text goes to the log too
         printStatus(loc.msg(devices.count == 1 ? 208 : 209, .i(Int64(devices.count))))
+        uprintf(englishMsg(devices.count == 1 ? 208 : 209, .i(Int64(devices.count))))
+        if idx >= 0 { devices[idx].partitionDataLog(loc: loc).forEach { uprintf($0) } }
         ui.deviceChanged(deviceIndex: idx, drive: idx >= 0 ? devices[idx].selectedDriveInfo : nil)
         if idx < 0 { ui.csmHelpVisible = false }
         ui.enableControls(true, remove: false)
@@ -730,10 +740,13 @@ final class AppController: NSObject, NSTextFieldDelegate {
         }
         ui.imageScanSetsSelectionDefault(r)
         if !r.isDDBootable && !r.isBIOSBootable && !r.isEFIBootable {
+            // No boot method that we support (rufus.c:1458-1464): the image is forgotten, the dialog stays as it is
             printInfo(loc.msg(81))
-            ui.imageScanFailed(driveForRepopulate: currentDrive?.selectedDriveInfo)
+            ui.imagePath = nil
+            ui.img = r
             NotificationDialog(type: [.ok, .iconInfo], title: loc.msg(81), text: loc.msg(82), loc: loc).runModal(parent: win.window)
             printStatus(loc.msg(86))
+            ui.enableControls(true, remove: false)
             return
         }
         ui.imagePath = path
@@ -874,6 +887,7 @@ final class AppController: NSObject, NSTextFieldDelegate {
         case "d":
             let dir = downloadDir
             try? FileManager.default.removeItem(atPath: dir)
+            userDeletedRufusDir = true
             // PrintStatusDebug(): the English text goes to the log too
             printStatus(loc.msg(264, .s(dir)), timeoutMs: 3500)
             uprintf(englishMsg(264, .s(dir)))
@@ -909,7 +923,9 @@ final class AppController: NSObject, NSTextFieldDelegate {
             // Alt-Y: force the update check to be successful (the server's version always counts as newer)
             Self.forceUpdate = Self.forceUpdate > 0 ? 0 : 1
             printStatus(loc.msg(Self.forceUpdate != 0 ? 250 : 251, .s(loc.msg(259))), timeoutMs: 3500)
-        case "r": printStatus(loc.msg(249), timeoutMs: 3500)                   // registry cleanup: nothing to delete on macOS
+        case "r":
+            // Alt-R: Rufus deletes its registry key. The settings MacRufus keeps there are its user defaults.
+            printStatus(loc.msg(s.removeUserDefaults() ? 248 : 249), timeoutMs: 3500)
         case "z": zeroDrive = true; fastZeroing = false; startClicked(nil)
         case "c": cyclePort()
         case "o": opticalDiscSaveImage()

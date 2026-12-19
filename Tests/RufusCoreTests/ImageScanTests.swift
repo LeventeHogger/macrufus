@@ -284,7 +284,7 @@ enum Fixture {
     }
 
     // CheckForFidoThread() fetches rufus.ie's lists; IsRevokedBySbat() and IsSignedBySecureBootAuthority() use
-    // them in place of the embedded ones (an empty SBAT list falls back, an empty certificate list does not)
+    // them in place of the embedded ones; a list without an entry falls back to the embedded one
     @Test(.serialized) func remoteRevocationLists() throws {
         defer {
             SecureBootInfo.clearRemoteSbat()
@@ -305,12 +305,32 @@ enum Fixture {
         SecureBootInfo.setRemoteSbatLevel(Data(remote.utf8))
         SecureBootInfo.clearRemoteSbat()
         #expect(!SecureBootInfo.isRevokedBySbat(pe, log: { _ in }))
-        // Certificate thumbprints: the remote list replaces the embedded one, even when it is empty
+        // strtoul() with a 32-bit unsigned long: a version that does not fit saturates (it used to crash)
+        #expect(SecureBootInfo.strtoul32("4294967296", 10) == 0xFFFF_FFFF && SecureBootInfo.strtoul32("0x1FFFFFFFF", 16) == 0xFFFF_FFFF)
+        #expect(SecureBootInfo.strtoul32("-1", 10) == 0xFFFF_FFFF && SecureBootInfo.strtoul32("-2", 10) == 0xFFFF_FFFE)
+        #expect(SecureBootInfo.strtoul32("0xB0000", 16) == 0xB0000 && SecureBootInfo.strtoul32("5", 10) == 5)
+        #expect(SecureBootInfo.setRemoteSbatLevel(Data("shim,4294967296\ngrub,-1\n".utf8)) == 2)
+        SecureBootInfo.clearRemoteSbat()
+        // IsRevokedBySbat() walks bytes: CRLF line ends, and USB debug lists every entry
+        SecureBootInfo.setRemoteSbatLevel(Data(remote.utf8))
+        let crlf = try #require(SecureBootInfo.PE(Self.peWithSbat("sbat,1,SBAT Version,sbat,1,https://example\r\ngrub,5,FSF,grub,2.12,https://example\r\n")))
+        lines = []
+        #expect(SecureBootInfo.isRevokedBySbat(crlf, usbDebug: true, log: { lines.append($0) }))
+        #expect(lines.prefix(2) == ["  SBAT: sbat,1", "  SBAT: grub,5"])
+        // A version is a uint32_t: -1 is not lower than any minimum
+        let neg = try #require(SecureBootInfo.PE(Self.peWithSbat("grub,-1,FSF,grub,2.12,https://example\n")))
+        #expect(!SecureBootInfo.isRevokedBySbat(neg, log: { _ in }))
+        // A line with two fields is evaluated, and the line after it skipped
+        let two = try #require(SecureBootInfo.PE(Self.peWithSbat("grub,1\nshim,1,x\n")))
+        #expect(SecureBootInfo.isRevokedBySbat(two, log: { _ in }))
+        SecureBootInfo.clearRemoteSbat()
+        // Certificate thumbprints: the remote list replaces the embedded one, unless it has no entry
+        // (GetThumbprintEntries() = NULL, parser.c:1727-1730)
         #expect(SecureBootInfo.setRemoteThumbprints(Data("580a6f4cc4e4b669b9ebdc1b2b3e087b80d0678d\n46def63b5ce61cf8ba0de2e6639c1019d0ed14f3\n".utf8),
                                                     revoked: false) == 2)
         #expect(SecureBootInfo.activeCerts.count == 2)
         #expect(SecureBootInfo.setRemoteThumbprints(Data("<html>".utf8), revoked: false) == 0)
-        #expect(SecureBootInfo.activeCerts.isEmpty)
+        #expect(SecureBootInfo.activeCerts.count == 2)
         #expect(SecureBootInfo.setRemoteThumbprints(Data("580a6f4cc4e4b669b9ebdc1b2b3e087b80d0678d\n".utf8), revoked: true) == 1)
     }
 

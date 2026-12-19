@@ -80,7 +80,7 @@ struct DriveImageSaver {
     // MARK: Optical disc (iso.c OpticalDiscSaveImageThread())
 
     func saveOpticalDisc(_ path: String) throws {
-        e.info("MSG_225")
+        e.infoDebug("MSG_225")
         let dev: RawDevice
         do { dev = try RawDevice("/dev/r\(disk)", write: false) } catch {
             e.log("\(error)")
@@ -107,9 +107,20 @@ struct DriveImageSaver {
             }
             e.progressInfo(.format, "MSG_261", wb, dev.size)
             try e.checkCancel()
-            do { try writeAll(fd, UnsafeRawBufferPointer(rebasing: buf[0..<n]), at: wb) } catch {
-                e.log("Write error: \(error)")
-                throw RufusFailure(RufusError.rufus(RufusError.writeFault), "\(error)")
+            // iso.c:2188-2212
+            var i = 1
+            while true {
+                try e.checkCancel()
+                do { try writeAll(fd, UnsafeRawBufferPointer(rebasing: buf[0..<n]), at: wb); break } catch {
+                    e.log("Write error: \(error)")
+                    guard i < WriteRetry.writeRetries else {
+                        throw RufusFailure(RufusError.rufus(RufusError.writeFault), "\(error)")
+                    }
+                    e.log("Retrying in \(WriteRetry.writeTimeout / 1000) seconds...")
+                    usleep(WriteRetry.writeTimeout * 1000)
+                }
+                usleep(200_000)
+                i += 1
             }
             wb += UInt64(n)
         }
@@ -167,8 +178,10 @@ struct DriveImageSaver {
         guard let p = parts.first(where: { $0["MountPoint"] != nil }), let mp = p["MountPoint"] as? String else {
             throw RufusFailure(RufusError.rufus(RufusError.notReady), "no mounted volume")
         }
-        var label = (p["VolumeName"] as? String) ?? "USB"
-        if label.count > 32 { label = String(label.prefix(32)) }   // UDF labels cannot be more than 32 characters
+        // GetDriveLabel() (iso.c:2285), which the GUI put in the job. UDF labels cannot be more than 32 characters:
+        // Rufus cuts its UTF-8 at 32 bytes (iso.c:2304).
+        var label = job.label.isEmpty ? ((p["VolumeName"] as? String) ?? RufusConst.noLabel) : job.label
+        label = RufusParser.truncated(label, size: 33)
         let fd = try createOutput(path)
         defer { close(fd) }
         // hdiutil (run as root) writes into the helper's private directory, which must have room for the volume's

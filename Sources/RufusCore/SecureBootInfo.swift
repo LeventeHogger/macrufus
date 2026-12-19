@@ -13,6 +13,9 @@ import CryptoKit
 public enum SecureBootInfo {
     static let maxPESize = 256 << 20
     static let revocationType = ["UEFI DBX", "Windows SSP", "Linux SBAT", "Windows SVN", "Cert DBX"]
+    /// CA_2023_SIGNED (rufus.h:368): the bit IsBootloaderRevoked() adds to its result, and GetBootladerInfo() to
+    /// has_secureboot_bootloader, for a bootloader signed with one of the "CA 2023" certificates
+    public static let ca2023Signed = 0x100
 
     /// db.h db_sb_active_txt: SHA-1 thumbprints of the Secure Boot signing authorities
     static let dbSBActive = "580a6f4cc4e4b669b9ebdc1b2b3e087b80d0678d\n" +  // Microsoft Windows Production PCA 2011
@@ -37,7 +40,8 @@ public enum SecureBootInfo {
     private static let remoteLock = NSLock()
     /// sbat_entries: nil uses the embedded list (also when the remote one has no entry, GetSbatEntries() = NULL)
     nonisolated(unsafe) private static var sbatRemote: [SbatEntry]?
-    /// sb_active_certs, sb_revoked_certs: a remote list is used even when empty, as Rufus does
+    /// sb_active_certs, sb_revoked_certs: nil uses the embedded list, also when the remote one has no entry
+    /// (GetThumbprintEntries() = NULL, parser.c:1727-1730)
     nonisolated(unsafe) private static var activeRemote: [[UInt8]]?
     nonisolated(unsafe) private static var revokedRemote: [[UInt8]]?
 
@@ -57,6 +61,7 @@ public enum SecureBootInfo {
     @discardableResult
     public static func setRemoteThumbprints(_ d: Data, revoked: Bool) -> Int {
         let t = thumbprints(cString(d))
+        guard !t.isEmpty else { return 0 }
         remoteLock.withLock { if revoked { revokedRemote = t } else { activeRemote = t } }
         return t.count
     }
@@ -89,10 +94,15 @@ public enum SecureBootInfo {
             let signed = isSignedBySecureBootAuthority(b)
             if signed { r.hasSecurebootBootloader |= 1 }
             log("  • \(e.path)\(signed ? "*" : "")")
-            let rv = isBootloaderRevoked(b, expertMode: expertMode, usbDebug: usbDebug, log: log)
+            var rv = isBootloaderRevoked(b, expertMode: expertMode, usbDebug: usbDebug, log: log)
+            // The call above also tells us if the bootloader uses any of the CA 2023
+            if rv >= 0 && rv & ca2023Signed != 0 {
+                r.hasSecurebootBootloader |= UInt16(ca2023Signed)
+                rv &= 0xff
+            }
             if rv > 0 {
                 log("  WARNING: '\(e.path)' has been revoked by \(revocationType[rv - 1])")
-                r.hasSecurebootBootloader |= UInt8(1 << rv)
+                r.hasSecurebootBootloader |= UInt16(1 << rv)
             }
         }
     }
@@ -115,7 +125,7 @@ public enum SecureBootInfo {
         return activeCerts.contains(info.thumbprint)
     }
 
-    /// Returns 0 (not revoked), 1…5 (revocation_type), < 0 on error
+    /// Returns 0 (not revoked) or 1…5 (revocation_type), with `ca2023Signed` added for a "CA 2023" signer; < 0 on error
     public static func isBootloaderRevoked(_ buf: [UInt8], expertMode: Bool = false, usbDebug: Bool = false,
                                            log: (String) -> Void) -> Int {
         guard buf.count >= 0x100, buf[0] == 0x4D, buf[1] == 0x5A else { return -2 }
@@ -130,10 +140,10 @@ public enum SecureBootInfo {
         }
         log("  Signed by '\(info.name)'")
         guard let hash = pe256(buf) else { return -1 }
-        if isRevokedByDbx(hash, buf) { revoked = 1 }
+        if isRevokedByDbx(hash, buf, log: log) { revoked = 1 }
         // Windows SSP: Rufus 4.16 never loads pe256ssp (always empty) => never revoked by SSP
-        if revoked == 0, let pe, isRevokedBySbat(pe, log: log) { revoked = 3 }
-        if revoked == 0, let pe, isRevokedBySvn(pe, log: log) { revoked = 4 }
+        if revoked == 0, let pe, isRevokedBySbat(pe, usbDebug: usbDebug, log: log) { revoked = 3 }
+        if revoked == 0, let pe, isRevokedBySvn(pe, usbDebug: usbDebug, log: log) { revoked = 4 }
         if revoked == 0 && isRevokedByCert(info, expertMode: expertMode, usbDebug: usbDebug, log: log) { revoked = 5 }
         if revoked == 0 {
             switch info.name {
@@ -143,18 +153,32 @@ public enum SecureBootInfo {
             case "Windows UEFI CA 2023":
                 log("  Note: This bootloader will fail Secure Boot validation on systems that")
                 log("  have not been updated to use the latest Secure Boot certificates")
-            case "Microsoft Corporation UEFI CA 2011", "Microsoft UEFI CA 2023":
+            // "Not sure whether OROM gets enabled with 3-rd party..." (hash.c:2461)
+            case "Microsoft Corporation UEFI CA 2011", "Microsoft UEFI CA 2023", "Microsoft Option ROM UEFI CA 2023":
                 log("  Note: This bootloader may fail Secure Boot validation on *some* systems,")
                 log("  unless you enable \"Microsoft 3rd-party UEFI CA\" in your 'BIOS'.")
             default: break
             }
         }
+        // Look for a trailing "CA 2023" in the cert name to indicate use of the newer CA 2023 creds
+        if isCA2023Name(info.name) { revoked |= ca2023Signed }
         return revoked
+    }
+
+    /// hash.c:2468-2470: `p = strstr(info.name, "CA 2023"); p != NULL && p[7] == '\0'`, the first "CA 2023" of the
+    /// name must end it
+    static func isCA2023Name(_ name: String) -> Bool {
+        let n = Array(name.utf8), needle = Array("CA 2023".utf8)
+        guard n.count >= needle.count else { return false }
+        let first = (0...(n.count - needle.count)).first { Array(n[$0..<($0 + needle.count)]) == needle }
+        return first.map { $0 + needle.count == n.count } ?? false
     }
 
     /// PE256Buffer(): Authenticode-style SHA-256 of a PE image
     public static func pe256(_ buf: [UInt8]) -> [UInt8]? {
         guard buf.count >= 1024, buf.count <= 64 << 20, let regs = efiImageParse(buf) else { return nil }
+        // A region that is not inside the image fails the hash (hash.c:1852-1853)
+        guard regs.allSatisfy({ $0.0 >= 0 && $0.1 <= buf.count }) else { return nil }
         var h = SHA256()
         buf.withUnsafeBytes { p in
             for (s, e) in regs { h.update(bufferPointer: UnsafeRawBufferPointer(rebasing: p[s..<e])) }
@@ -162,7 +186,8 @@ public enum SecureBootInfo {
         return Array(h.finalize())
     }
 
-    /// efi_image_parse() + efi_image_region_add(): sorted, non-overlapping byte ranges to hash
+    /// efi_image_parse() + efi_image_region_add(): sorted, non-overlapping byte ranges to hash. Like Rufus', they
+    /// can lie outside the image; PE256Buffer() checks them.
     static func efiImageParse(_ efi: [UInt8]) -> [(Int, Int)]? {
         let len = efi.count
         guard len >= 0x80 else { return nil }
@@ -172,7 +197,7 @@ public enum SecureBootInfo {
         let nsec = Int(le16(efi, nt + 6)), optSize = Int(le16(efi, nt + 20))
         var regs: [(Int, Int)] = []
         func add(_ s: Int, _ e: Int) {
-            guard e >= s, s >= 0, e <= len else { return }
+            guard e >= s else { return }
             var idx = regs.count
             for (i, r) in regs.enumerated() {
                 if s >= r.1 { continue }
@@ -208,7 +233,9 @@ public enum SecureBootInfo {
         for s in sorted {
             let raw = Int(le32(efi, s + 16))
             if raw == 0 { continue }
-            let size = (raw + align - 1) & ~(align - 1)
+            // uint32_t arithmetic, as in Rufus: a crafted size wraps around
+            let a = UInt32(truncatingIfNeeded: align)
+            let size = Int((UInt32(truncatingIfNeeded: raw) &+ a &- 1) & ~(a &- 1))
             let p = Int(le32(efi, s + 20))
             add(p, p + size)
             bytesHashed += size
@@ -221,7 +248,7 @@ public enum SecureBootInfo {
     /// efi_archname[]. Set by the GUI, which owns the settings and the download directory; nil means none.
     nonisolated(unsafe) public static var localDbx: ((Int) -> String?)?
 
-    static func isRevokedByDbx(_ hash: [UInt8], _ buf: [UInt8]) -> Bool {
+    static func isRevokedByDbx(_ hash: [UInt8], _ buf: [UInt8], log: (String) -> Void = { _ in }) -> Bool {
         let arch = Int(RufusImageScan.peArch(Data(buf)))
         let names = [1: "ia32", 2: "x64", 3: "arm", 4: "aarch64", 5: "ia64", 6: "riscv64", 7: "loongarch64"]
         guard let n = names[arch] else { return false }
@@ -230,18 +257,21 @@ public enum SecureBootInfo {
         if let p = localDbx?(arch) { d = FileManager.default.contents(atPath: p) }
         if d?.isEmpty ?? true { d = FileManager.default.contents(atPath: Paths.resource("dbx/dbx_\(n).efiauth2").path) }
         guard let d else { return false }
-        return dbxContains(hash, [UInt8](d))
+        return dbxContains(hash, [UInt8](d), name: "dbx_\(n).bin", log: log)
     }
 
     /// The EFI_VARIABLE_AUTHENTICATION_2 + EFI_SIGNATURE_LIST walk of IsRevokedByDbx()
-    static func dbxContains(_ hash: [UInt8], _ dbx: [UInt8]) -> Bool {
+    static func dbxContains(_ hash: [UInt8], _ dbx: [UInt8], name: String = "", log: (String) -> Void = { _ in }) -> Bool {
         let sha256Guid: [UInt8] = [0x26, 0x16, 0xc4, 0xc1, 0x4c, 0x50, 0x92, 0x40, 0xac, 0xa9, 0x41, 0xf9, 0x36, 0x93, 0x43, 0x28]
         guard dbx.count > 16 + 24 + 1 else { return false }
         var fluff = Int(le32(dbx, 16)) + 16
         guard dbx.count > fluff + 28 else { return false }
         let list = fluff
         fluff += 28
-        guard Array(dbx[list..<(list + 16)]) == sha256Guid else { return false }
+        guard Array(dbx[list..<(list + 16)]) == sha256Guid else {
+            log("  Warning: \(name) is not using SHA-256 hashes - Cannot check for UEFI revocation!")
+            return false
+        }
         let listSize = Int(le32(dbx, list + 16)), hdrSize = Int(le32(dbx, list + 20)), sigSize = Int(le32(dbx, list + 24))
         guard sigSize > 0 else { return false }
         fluff += hdrSize
@@ -265,31 +295,55 @@ public enum SecureBootInfo {
             let f = raw.split(separator: ",", omittingEmptySubsequences: false)
             guard f.count >= 2 else { break }
             let v = String(f[1])
-            let ver = v.hasPrefix("0x") ? UInt32(strtoul(v, nil, 16)) : UInt32(strtoul(v, nil, 10))
+            let ver = strtoul32(v, v.hasPrefix("0x") ? 16 : 10)
             if ver != 0 { out.append(SbatEntry(product: String(f[0]), version: ver)) }
         }
         return out
     }
 
-    static func isRevokedBySbat(_ pe: PE, log: (String) -> Void) -> Bool {
+    /// strtoul() of Windows, whose unsigned long has 32 bits: saturates at 0xFFFFFFFF, and negates within 32 bits
+    static func strtoul32(_ s: String, _ base: Int32) -> UInt32 {
+        let u = strtoul(s, nil, base)
+        let negative = s.drop { " \t\n\u{0B}\u{0C}\r".contains($0) }.hasPrefix("-")
+        let magnitude = negative ? 0 &- u : u
+        if magnitude > UInt(UInt32.max) { return UInt32.max }
+        return negative ? 0 &- UInt32(magnitude) : UInt32(magnitude)
+    }
+
+    /// hash.c IsRevokedBySbat(): the same walk over the bytes of the section, which is a C string for Rufus
+    static func isRevokedBySbat(_ pe: PE, usbDebug: Bool = false, log: (String) -> Void) -> Bool {
         let entries = sbatLevel
         guard let sec = pe.section(".sbat") else { return false }
-        var s = Array(pe.buf[sec.0..<(sec.0 + sec.1)])
-        if let z = s.firstIndex(of: 0) { s = Array(s[..<z]) }
-        for line in String(decoding: s, as: UTF8.self).split(separator: "\n") {
-            let f = line.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false)
-            guard f.count >= 3 else { break }
-            let product = String(f[0]), version = Int32(atoi(String(f[1])))
+        // MacRufus deviation: the text ends with the section, where Rufus reads on to the next NUL of the file
+        let sbat = Array(pe.buf[sec.0..<(sec.0 + sec.1)]) + [0]
+        func text(_ from: Int, _ to: Int) -> String { String(decoding: sbat[from..<to], as: UTF8.self) }
+        var i = 0
+        while sbat[i] != 0 {
+            while sbat[i] == 0x0A { i += 1 }
+            if sbat[i] == 0 { break }
+            let productStart = i
+            while sbat[i] != 0x2C && sbat[i] != 0 && sbat[i] != 0x0A { i += 1 }
+            if sbat[i] == 0 || sbat[i] == 0x0A { break }
+            let product = text(productStart, i)
+            i += 1
+            let versionStart = i
+            while sbat[i] != 0x2C && sbat[i] != 0 && sbat[i] != 0x0A { i += 1 }
+            if sbat[i] == 0 { break }
+            // entry.version is a uint32_t that atoi() fills
+            let version = UInt32(bitPattern: atoi(text(versionStart, i)))
+            if usbDebug { log("  SBAT: \(product),\(Int32(bitPattern: version))") }
+            i += 1
+            while sbat[i] != 0 && sbat[i] != 0x0A { i += 1 }
             if version == 0 { continue }
-            for e in entries where e.product == product && version < Int32(bitPattern: e.version) {
-                log("  SBAT version for '\(product)' (\(version)) is lower than the current minimum SBAT version (\(e.version))!")
+            for e in entries where e.product == product && version < e.version {
+                log("  SBAT version for '\(product)' (\(Int32(bitPattern: version))) is lower than the current minimum SBAT version (\(Int32(bitPattern: e.version)))!")
                 return true
             }
         }
         return false
     }
 
-    static func isRevokedBySvn(_ pe: PE, log: (String) -> Void) -> Bool {
+    static func isRevokedBySvn(_ pe: PE, usbDebug: Bool = false, log: (String) -> Void) -> Bool {
         for e in sbatLevel where !e.product.isEmpty && e.product.allSatisfy({ $0.isASCII && $0.isUppercase }) {
             guard let rsrcVA = pe.dataDirectory(2)?.0, let root = pe.rvaToPhysical(rsrcVA) else { continue }
             var found = false
@@ -297,6 +351,7 @@ public enum SecureBootInfo {
             if len == 4 {
                 if let p = pe.rvaToPhysical(rva), p + 4 <= pe.buf.count {
                     let svn = le32(pe.buf, p)
+                    if usbDebug { log("  SVN version: \(svn >> 16).\(svn & 0xffff)") }
                     if svn < e.version {
                         log("  SVN version \(svn >> 16).\(svn & 0xffff) is lower than required minimum SVN version \(e.version >> 16).\(e.version & 0xffff)!")
                         return true
@@ -441,7 +496,10 @@ public enum SecureBootInfo {
                 }
                 let otd = le32(buf, e + 4)
                 if otd & 0x8000_0000 != 0 {
-                    if let r = findResourceRva(name, root: root, dir: root + Int(otd & 0x7FFF_FFFF), found: &found,
+                    // parser.c:1869-1872: a directory at the root or outside the image ends the search of this level
+                    let offset = Int(otd & 0x7FFF_FFFF)
+                    guard offset != 0, root + offset + 8 <= buf.count else { return nil }
+                    if let r = findResourceRva(name, root: root, dir: root + offset, found: &found,
                                                visited: &visited, depth: depth + 1), r.0 != 0 { return r }
                 } else if found {
                     let de = root + Int(otd)

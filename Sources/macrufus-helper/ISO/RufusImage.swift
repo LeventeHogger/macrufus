@@ -24,6 +24,7 @@ final class RufusImage: ImageComponent {
         let source = try imageInput(ctx).path
         let iso = RufusISO(imagePath: path, report: ctx.report)
         iso.openPath = source
+        iso.usbDebug = job.usbDebug ?? false
         iso.enableJoliet = job.enableJoliet
         iso.enableRockRidge = job.enableRockRidge
         if ctx.report.totalBlocks == 0 {
@@ -86,7 +87,7 @@ final class RufusImage: ImageComponent {
     // MARK: WimSplitFile()
 
     private func splitWim(_ ctx: FormatContext, isoPath: String, dstRel: String,
-                          md5Line: (String, Data) -> Void, progress: @escaping (UInt64) -> Void) throws {
+                          md5Line: ((String, Data) -> Void)?, progress: @escaping (UInt64) -> Void) throws {
         guard let volume = ctx.volume else { throw ISOTargetError("No target volume") }
         // WimSplitFile(image_path|/sources/install.wim): wimlib reads the WIM inside the ISO through libcdio (Rufus'
         // wimlib patch), not through a mount of the ISO, where cd9660 shows a multi-extent file as one 4 GB extent
@@ -114,12 +115,15 @@ final class RufusImage: ImageComponent {
         // WimSplitFile(): wimlib_split(wim, dst, 4094 MB, WIMLIB_WRITE_FLAG_FSYNC) with WimProgressFunc()
         let wim: WimFile
         do { wim = try WimFile(src) } catch let w as WimError { throw ISOTargetError("Could not open '\(shown)': \(w.message)") }
-        // The parts (install.swm, install2.swm, …), copied onto the volume when staged. No md5sum.txt lines:
-        // check_iso_props() returns TRUE after WimSplitFile(), so extract_files() writes none (iso.c:304-324)
+        // The parts (install.swm, install2.swm, …), copied onto the volume when staged. extract_files() writes no
+        // md5sum.txt line for them (iso.c:304-324), but WimProgressFunc() does, at the end of each part, when
+        // Rufus creates md5sum.txt (vhd.c:254-267)
         var collected = 0
         func collect(_ n: Int) throws {
             let rel = partName(n), local = try localPath(rel)
             if partsSeen < n { partsSeen = n; ctx.e.log("● \(display)/\(rel)") }
+            // Don't bother computing the hash at write time - just do it post creation
+            if let md5Line, let h = md5(ofLocal: local) { md5Line(rel, h) }
             if tmp != nil {
                 try RufusImageCopy.copy(volume, local: local, rel: rel)
                 unlink(local)
@@ -160,6 +164,16 @@ final class RufusImage: ImageComponent {
             try collect(n)
             n += 1
         }
+    }
+
+    /// The MD5 of a file the helper wrote itself, not through a symbolic link
+    private func md5(ofLocal path: String) -> Data? {
+        let fd = RegularFile.open(path)
+        guard fd >= 0 else { return nil }
+        let fh = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var c = MD5Context()
+        while let d = try? fh.read(upToCount: 1 << 20), !d.isEmpty { c.update(d) }
+        return Data(c.finalBytes())
     }
 
     /// The image, opened with the user's permissions once for this run; libcdio and wimlib open it as "/dev/fd/N"
@@ -352,6 +366,7 @@ final class VolumeTarget: ISOExtractTarget {
     }
     func exists(_ rel: String) -> Bool { v.exists(rel) }
     func remove(_ rel: String) throws { try v.remove(rel) }
+    func setAttributes(_ rel: String, _ attributes: UInt8) { try? v.setCreateAttributes(rel, attributes) }
     func rename(_ from: String, _ to: String) throws { try v.rename(from, to) }
     func readFile(_ rel: String) throws -> Data? {
         var d = Data()

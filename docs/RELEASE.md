@@ -1,10 +1,15 @@
 # Releasing
 
-This page lists the steps to build, sign and publish a MacRufus release, and how to check the live update path
-afterwards. It is written for maintainers.
+This page is for maintainers. It lists the steps to build, sign and publish a MacRufus release, and how to check
+the live update path afterwards.
+
+It covers, in this order: what is built, how versions are written, the release steps, what a release consists of,
+the update signing key, and the check of the live update path.
 
 - [Builds](#builds)
+- [Versions](#versions)
 - [Release steps](#release-steps)
+- [What a release consists of](#what-a-release-consists-of)
 - [The update signing key](#the-update-signing-key)
 - [Checking the live update path](#checking-the-live-update-path)
 
@@ -20,8 +25,8 @@ MacRufus ships three flavors. Each has its own DMG:
 
 `<version>` is the version as people read it, such as `4.16-1` (see [Versions](#versions)).
 
-An app updates only to its own flavor. It reads `update/macrufus_mac_<flavour>.ver` and installs only an app of that
-flavor (`MacRufusFlavour`, `RufusCore/Update.swift`).
+An app updates only to its own flavor. It reads `update/macrufus_mac_<flavour>.ver` and installs only an app of
+that flavor (`MacRufusFlavour`, `RufusCore/Update.swift`).
 
 GitHub lists release assets by name. The universal DMG has the plain name, and `.` sorts before `_`, so it comes
 first (`MacRufusFlavour.dmgName`).
@@ -37,16 +42,16 @@ A version is the Rufus release MacRufus ports, then the MacRufus release of that
 | `CFBundleShortVersionString`, `version` in the `.ver` files | `<Rufus major>.<Rufus minor>.<revision>` | `4.16.1` |
 | `CFBundleVersion` | `<Rufus build>.<revision>` | `2445.1` |
 
-The machine form uses dots only: macOS wants dot-separated integers, and the update check reads the version as Rufus'
-`parse_update()` does. Every 4.x version is newer than the first release, 1.0.0, so 1.0.0 updates normally.
+The machine form uses dots only: macOS wants dot-separated integers, and the update check reads the version as
+Rufus' `parse_update()` does. Every 4.x version is newer than the first release, 1.0.0, so 1.0.0 updates normally.
 
 `Sources/RufusCore/Version.swift` sets only `MacRufusVersion.revision`. Everything else comes from
 `RufusBaseVersion`, which a test keeps equal to `UPSTREAM`.
 
 ## Release steps
 
-A release is published by the [release workflow](../.github/workflows/release.yml), as github-actions[bot], when its
-tag is pushed. The steps before the tag are checks on your own Mac.
+A release is published by the [release workflow](../.github/workflows/release.yml), as github-actions[bot], when
+its tag is pushed. The steps before the tag are checks on your own Mac.
 
 1. **Set the version.**
    - Raise `MacRufusVersion.revision` in `Sources/RufusCore/Version.swift`.
@@ -96,7 +101,7 @@ tag is pushed. The steps before the tag are checks on your own Mac.
    2. checks that the tag is `v<version>` of `Version.swift` and on the tip of `main`,
    3. writes and signs the update files (`scripts/release-files.sh`): the three `.ver` files from CHANGELOG.md and
       `update/<DMG name>.sig` for each DMG,
-   4. creates the GitHub release `v<version>` with the three DMGs of step 1,
+   4. creates the GitHub release `v<version>` with the three DMGs that the CI jobs built,
    5. commits the update files to `main`. The apps find the release from this moment.
 
    If a step fails, nothing after it happens. Fix the cause, delete the tag (and the release, if it was created),
@@ -104,42 +109,46 @@ tag is pushed. The steps before the tag are checks on your own Mac.
 
 7. **Pull** the workflow's commit before the next change: `git pull`.
 
-The run of the release workflow keeps the dSYMs of the three builds for 90 days (artifact `MacRufus-dSYMs`). The
-shipped binaries are stripped, so crash reports of the release are symbolicated with these files:
+Then check the result as [Checking the live update path](#checking-the-live-update-path) describes.
+
+## What a release consists of
+
+| Item | Where | Notes |
+|---|---|---|
+| The three DMGs | The release page of `v<version>` | The release page carries only the DMGs. GitHub shows the SHA-256 digest of each asset by itself, and README.md points users to these digests. |
+| The release notes | The release page and the update dialog | Made from the release's section of CHANGELOG.md. The app is ad-hoc signed and not notarized, so the notes point to the Gatekeeper steps in [README.md](../README.md#install). |
+| `macrufus_mac_<flavour>.ver` and its `.sig`, for each flavor | `update/` on `main` | What the update check reads. |
+| `<DMG name>.sig`, for each DMG | `update/` on `main` | What a downloaded DMG is checked against. |
+| `Fido.ver` | `update/` on `main` | Names the Fido release that enables the ISO download. As Rufus does with its own `Fido.ver`, the app reads it without checking a signature. |
+| The dSYMs of the three builds | Artifact `MacRufus-dSYMs` of the release workflow's run, kept for 90 days | The shipped binaries are stripped, so crash reports of the release are symbolicated with these files (below). |
+
+To symbolicate an address of a crash report:
 
 ```sh
 atos -arch <arm64|x86_64> -o <dSYM> -l <load address> <address>
 ```
 
-The release page shows the SHA-256 digest of each DMG, and README.md points users to these digests. The app is
-ad-hoc signed and not notarized; the release notes point to the Gatekeeper steps in
-[README.md](../README.md#install).
+Two things must stay as they are, or released apps stop updating:
+
+- **The repository stays public.** The update check reads `update/` from raw.githubusercontent.com
+  (`RufusUpdateCheck.serverURL`). It therefore works only while the repository is public.
+- **The DMG keeps its layout, and the app its bundle identifier.** **Launch** in the update dialog installs the app
+  found at the root of the DMG in place of the running app. The DMG must therefore keep the layout that
+  `make-dmg.sh` creates.
 
 `scripts/release-files.sh` also works locally, with the key of your own Mac, for a test server
 ([TESTING.md](TESTING.md#self-update-end-to-end)) or a release by hand.
 
-`update/Fido.ver` names the Fido release that enables the ISO download. As Rufus does with its own `Fido.ver`, the
-app reads it without checking a signature.
-
-The update check reads `update/` from raw.githubusercontent.com (`RufusUpdateCheck.serverURL`). It therefore works
-only while the repository is public. See [Checking the live update path](#checking-the-live-update-path).
-
-**Launch** in the update dialog installs the app found at the root of the DMG in place of the running app. The DMG
-must therefore keep the layout that `make-dmg.sh` creates, and the app must keep its bundle identifier.
-
 ## The update signing key
 
 - The key is RSA-2048. It is never stored in the repository.
-- The release workflow reads it from the `MACRUFUS_SIGNING_KEY` secret of the `release` environment. Only `v*` tags
-  can deploy to that environment, so pull requests and the CI jobs never see the key.
+- The release workflow reads it from the `MACRUFUS_SIGNING_KEY` secret of the `release` environment. Only `v*`
+  tags can deploy to that environment, so pull requests and the CI jobs never see the key.
 - `sign-update.sh` reads it from `$MACRUFUS_SIGNING_KEY`, or from `~/.config/macrufus/update-signing-key.pem`.
 - Its public half is `RufusUpdateCheck.modulus`.
 - To replace the key, ship a release that embeds the new public key, signed with the old key.
 
 ## Checking the live update path
-
-The release page carries only the three DMGs. GitHub shows a SHA-256 digest next to each asset by itself. The DMG
-signatures live in `update/`.
 
 The update check reads `update/` from `https://raw.githubusercontent.com/LeventeHogger/macrufus/main/update/`.
 While the repository is private, this URL answers 404. The app then logs the 404 and shows "Updates: Unable to
@@ -156,7 +165,8 @@ Once the repository is public, check the live path:
    V=<version>
    openssl pkey -in ~/.config/macrufus/update-signing-key.pem -pubout -out pub.pem
    for f in universal arm64 x64; do
-     for n in macrufus_mac_$f.ver macrufus_mac_$f.ver.sig MacRufus-$V-*-$f.dmg.sig; do
+     case $f in universal) d=MacRufus-$V.dmg.sig ;; *) d=MacRufus-${V}_$f.dmg.sig ;; esac
+     for n in macrufus_mac_$f.ver macrufus_mac_$f.ver.sig $d; do
        curl -sI -H 'Accept-Encoding: identity' "$B/$n" | grep -iE '^(HTTP|content-length|date)'
      done
      curl -s "$B/macrufus_mac_$f.ver" -o v && curl -s "$B/macrufus_mac_$f.ver.sig" -o v.sig
@@ -189,7 +199,7 @@ Once the repository is public, check the live path:
    CFFIXED_USER_HOME=<dir>`. See [Self-update end to end](TESTING.md#self-update-end-to-end). The bundle:
    - finds the release and shows its notes,
    - downloads the DMG and logs `Download signature is valid ✓`,
-   - stops at Launch with `bundle identifier 'io.github.leventehogger.macrufus' is not
+   - stops at **Launch** with `bundle identifier 'io.github.leventehogger.macrufus' is not
      'io.github.leventehogger.macrufus.test'`.
 
    This shows that everything up to the install works with the live files.
@@ -198,8 +208,9 @@ Once the repository is public, check the live path:
    1. Download the previous release with a browser.
    2. Copy it to /Applications and approve it once in Privacy & Security (**Open Anyway**).
    3. Check for updates, then click **Download** and **Launch**.
-   4. The app is replaced in place, and the new version starts without a Gatekeeper prompt. The DMG that MacRufus
-      downloads carries no quarantine attribute.
 
-   If macOS refuses the replacement, the log says `Cannot replace … in place` and the DMG opens in Finder instead.
-   This happens under App Management, or for a standard user without write access to /Applications.
+   The app must be replaced in place, and the new version must start without a Gatekeeper prompt. The DMG that
+   MacRufus downloads carries no quarantine attribute.
+
+   If macOS refuses the replacement, the log says `Cannot replace … in place` and the DMG opens in Finder
+   instead. This happens under App Management, or for a standard user without write access to /Applications.

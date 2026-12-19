@@ -89,6 +89,9 @@ public enum EspToggle {
         if gpt {
             let h = try read(UInt64(ss), ss)
             guard let primary = GPTHeader(h), primary.valid(h) else { throw LayoutError(description: "Invalid GPT header") }
+            // LBAs of a crafted header must not overflow the byte offsets below
+            let maxLBA: UInt64 = 1 << 48
+            guard primary.entriesLBA < maxLBA, primary.alternateLBA < maxLBA else { throw LayoutError(description: "Invalid GPT header") }
             let entriesBytes = primary.count * primary.entrySize
             let sectors = (entriesBytes + ss - 1) / ss
             var table = try read(primary.entriesLBA * UInt64(ss), sectors * ss)
@@ -107,7 +110,7 @@ public enum EspToggle {
                     if u == 0 { break }
                     units.append(u)
                 }
-                entries.append(Entry(index: i, start: le64(table, o + 32) * UInt64(ss), guid: WinGUID(onDisk: table[(o + 16)..<(o + 32)]),
+                entries.append(Entry(index: i, start: le64(table, o + 32) &* UInt64(ss), guid: WinGUID(onDisk: table[(o + 16)..<(o + 32)]),
                                      isESP: type == espType, name: String(decoding: units, as: UTF16.self)))
             }
             var target: (entry: Entry, type: WinGUID)?
@@ -130,7 +133,8 @@ public enum EspToggle {
             r.writes.append(Write(offset: UInt64(ss), bytes: primary.updated(h, entriesCRC: entriesCRC)))
             // The backup header and its entries (SET_DRIVE_LAYOUT rewrites both)
             let bh = try read(primary.alternateLBA * UInt64(ss), ss)
-            if let backup = GPTHeader(bh), backup.valid(bh), backup.count == primary.count, backup.entrySize == primary.entrySize {
+            if let backup = GPTHeader(bh), backup.valid(bh), backup.count == primary.count, backup.entrySize == primary.entrySize,
+               backup.entriesLBA < maxLBA {
                 r.writes.append(Write(offset: backup.entriesLBA * UInt64(ss), bytes: table))
                 r.writes.append(Write(offset: primary.alternateLBA * UInt64(ss), bytes: backup.updated(bh, entriesCRC: entriesCRC)))
             }
@@ -186,9 +190,8 @@ public enum EspToggle {
         r.settings.append((settingKey(maxToggle), guid))
     }
 
-    /// The first stored GUID (slot order) that names a partition of the drive. MacRufus deviation: the slot that
-    /// matched is cleared; Rufus clears ToggleEsp<n> with n the partition's position + 1 (its loop counter), which is
-    /// the same slot only when they happen to coincide.
+    /// The first stored GUID (slot order) that names a partition of the drive, with its slot (info_index,
+    /// drive.c:1675), which ClearEspInfo() then clears.
     static func findStored(_ stored: [String], _ entries: [Entry]) -> (Int, Entry)? {
         for (i, s) in stored.prefix(maxToggle).enumerated() {
             let g = WinGUID(string: s)

@@ -26,7 +26,7 @@ struct FormatThread {
         if large { e.log("Notice: Large drive detected (may produce short writes)") }
 
         // GetPhysicalHandle() + RemoveDriveLetters() + DeletePartition(): claim the disk
-        e.info("MSG_225")
+        e.infoDebug("MSG_225")
         let guardian = try MountGuard(wholeDisk: disk, e: e)
         defer { guardian.release() }
         do {
@@ -50,7 +50,7 @@ struct FormatThread {
 
         let dev = try openDisk(ctx)
         if !job.zeroDrive && !job.writeAsImage {
-            e.info("MSG_226")
+            e.infoDebug("MSG_226")
             analyzeMBR(dev)
             e.progress(.analyzeMBR, -1)
         }
@@ -131,8 +131,7 @@ struct FormatThread {
         }
 
         // Label
-        var label = job.label
-        if job.appendSilent && !label.contains(" (SILENT)") { label += " (SILENT)" }
+        var label = formatThreadLabel(job.label, appendSilent: job.appendSilent)
         if job.fileSystem.rawValue < FileSystemType.ext2.rawValue {
             label = toValidLabel(label, fat: [.fat16, .fat32, .exfat].contains(job.fileSystem))
         }
@@ -156,7 +155,7 @@ struct FormatThread {
 
         // "Thanks to Microsoft, we must fix the MBR AFTER the drive has been formatted"
         if job.partitionStyle == .mbr || (job.bootType != .nonBootable && job.partitionStyle == .gpt) {
-            e.info("MSG_228")
+            e.infoDebug("MSG_228")
             let whole = try openDisk(ctx)
             do {
                 try c.boot.writeMBR(ctx, dev: whole)
@@ -177,9 +176,10 @@ struct FormatThread {
             e.log("Disabling file indexing...")
         }
 
-        // Refresh the drive label: we need the exact stored label to patch config files
+        // Refresh the drive label: we need the exact stored label to patch config files (GetVolumeInformationU(),
+        // and GetExtFsLabel() for ext, format.c:1876-1883)
         if let l = c.fs.volumeLabel(ctx, device: ctx.mainDevice, fs: job.fileSystem) {
-            ctx.report.usbLabel = job.fileSystem.isExt ? label : l
+            ctx.report.usbLabel = l
         } else if job.fileSystem.rawValue < FileSystemType.ext2.rawValue {
             e.log("WARNING: Failed to refresh label")
         }
@@ -199,7 +199,7 @@ struct FormatThread {
                     throw RufusFailure(RufusError.rufus(RufusError.installFailure), "\(error)")
                 }
             } else {
-                e.info("MSG_229")
+                e.infoDebug("MSG_229")
                 do { try c.boot.writePBR(ctx, partitionDevice: ctx.mainDevice) } catch let f as RufusFailure { throw f } catch {
                     throw RufusFailure(RufusError.rufus(RufusError.writeFault), "\(error)")
                 }
@@ -220,7 +220,7 @@ struct FormatThread {
         if job.bootType != .nonBootable {
             if job.bootType == .msdos || job.bootType == .freedos {
                 e.progress(.fileCopy, -1)
-                e.info("MSG_230")
+                e.infoDebug("MSG_230")
                 do { try c.boot.extractDOS(ctx) } catch let f as RufusFailure { throw f } catch {
                     throw RufusFailure(RufusError.rufus(RufusError.cannotCopy), "\(error)")
                 }
@@ -229,13 +229,14 @@ struct FormatThread {
             } else if job.bootType == .image && job.imagePath != nil && (report.isISO || report.isWindowsImg) {
                 e.progress(.fileCopy, 0)
                 if windowsToGo {
-                    e.info("MSG_268")
+                    e.infoDebug("MSG_268")
                     do { try c.image.setupWinToGo(ctx, fs: c.fs, useESP: extra.contains(.esp)) } catch let f as RufusFailure {
                         throw f
                     } catch {
                         e.log("\(error)")
                         throw RufusFailure(RufusError.app(RufusError.isoExtract), "\(error)")
                     }
+                    if let s = ctx.errorStatus { patchError = s }
                     if job.unattendXML != nil {
                         do { try c.image.applyWindowsCustomization(ctx, windowsToGo: true) } catch {
                             patchError = RufusError.app(RufusError.cantPatch)
@@ -271,7 +272,7 @@ struct FormatThread {
             }
 
             e.progress(.finalize, -1)
-            e.info("MSG_233")
+            e.infoDebug("MSG_233")
             if job.bootType == .image && job.imagePath != nil && report.isISO && !windowsToGo {
                 try c.image.updateMD5Sum(ctx)
             }
@@ -337,12 +338,7 @@ struct FormatThread {
 
     /// AnalyzeMBR(hPhysicalDrive, "Drive", FALSE): log what boot record the drive had.
     private func analyzeMBR(_ dev: RawDevice) {
-        guard let s0 = try? dev.read(at: 0, count: Int(dev.sectorSize)) else { return }
-        if s0[510] != 0x55 || s0[511] != 0xAA {
-            e.log("Drive does not have an x86 Master Boot Record")
-        } else {
-            e.log("Drive has an x86 Master Boot Record")
-        }
+        _ = RufusMBRAnalysis.analyze(fd: dev.fd, sectorSize: dev.sectorSize, targetName: "Drive") { e.log($0) }
     }
 
     /// The `out:` block for DD images: re-read the table and mount the first mountable volume.

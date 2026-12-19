@@ -88,7 +88,7 @@ final class BadBlocks {
 
     /// pattern_fill()
     private func patternFill(_ buf: UnsafeMutableRawBufferPointer, _ pattern: UInt32) {
-        e.info("MSG_237", [String(format: "0x%02X", pattern)], timeoutMs: 3500)
+        e.info("MSG_237", ["\(pattern)"], timeoutMs: 3500)       // the GUI formats it with MSG_237's 0x%02X
         var bpattern = [UInt8](repeating: 0, count: 4)
         var p = pattern, i = 0
         while i < 4 {
@@ -290,14 +290,18 @@ final class BadBlocks {
                 deleteLog()
                 return
             }
-            // MSG_011 is localized by the GUI; the log gets the English text like lmprintf would in en-US
-            try write(String(format: "Check completed: %d bad block(s) found\n  %d read error(s)\n  %d write error(s)\n  %d corruption error(s)\n",
-                             report.bbCount, report.readErrors, report.writeErrors, report.corruptionErrors))
+            // fprintf(log_fd, "%s", bb_msg), with no line break after it (format.c:1657-1663): MSG_011 in the
+            // language of the interface, whose text the GUI put in the job. It is formatted by our own formatter.
+            let english = "Check completed: %d bad block(s) found\n  %d read error(s)\n  %d write error(s)\n  %d corruption error(s)"
+            let fmt = job.badBlocksReportFormat.flatMap { $0.utf8.count <= 2048 ? $0 : nil } ?? english
+            try write(CFormat.format(fmt, [report.bbCount, report.readErrors, report.writeErrors, report.corruptionErrors]
+                .map { .i(Int64($0)) }))
             try write("Rufus bad blocks check ended on: \(ts.string(from: Date()))")
             try? log.close()
             let answer = try e.ask("abortretryignore", titleID: "MSG_010", textID: "MSG_012",
-                                   args: ["\(report.bbCount)", "\(report.readErrors)", "\(report.writeErrors)",
-                                          "\(report.corruptionErrors)", logPath])
+                                   // lmprintf(MSG_012, lmprintf(MSG_011, …), path) (format.c:1657-1666)
+                                   args: ["@MSG_011|\(report.bbCount)|\(report.readErrors)|\(report.writeErrors)|\(report.corruptionErrors)",
+                                          logPath])
             switch answer {
             case "retry": continue
             case "abort": throw RufusFailure(RufusError.rufus(RufusError.cancelled), "aborted after bad blocks")

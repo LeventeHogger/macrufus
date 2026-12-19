@@ -33,7 +33,8 @@ own 0700 dir; the target is re-checked before every open (`Drive/TargetCheck.swi
 ## Porting rule
 
 - Follow the pinned Rufus release one to one: same decisions, order, messages and log lines. Cite the Rufus source
-  in comments (`format.c:1234`).
+  in comments (`format.c:1234`). Fixes from Rufus' master after the release are ported up to `rufus_ported` in
+  `UPSTREAM` (docs/UPSTREAM.md#fixes-between-releases).
 - Where macOS forces a difference, keep it minimal, mark it `MacRufus deviation:` with the reason, and list
   user-visible ones in docs/DIFFERENCES.md.
 - User-visible strings come from `rufus.loc`; only strings Rufus lacks go into `MacRufusStrings` (English and

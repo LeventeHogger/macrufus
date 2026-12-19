@@ -7,7 +7,7 @@ import Foundation
 /// scripts/build-app.sh reads both values from this file.
 public enum MacRufusVersion {
     /// The MacRufus release of this port of RufusBaseVersion. Starts again at 1 when a new Rufus release is ported.
-    static let revision = 1
+    static let revision = 2
     /// "4.16.1": CFBundleShortVersionString and the `version` of the update files
     public static let string: String = {
         #if DEBUG

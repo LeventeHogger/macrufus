@@ -154,6 +154,14 @@ public final class RufusSettings: @unchecked Sendable {
         return Int32(clamping: strtol(s, nil, 0))
     }
 
+    /// Alt-R (rufus.c:4150): DeleteRegistryKey(HKCU\Software\Akeo Consulting\Rufus). The registry's counterpart is
+    /// the user defaults domain; a rufus.ini is left alone, as by Rufus.
+    public func removeUserDefaults() -> Bool {
+        guard volatile == nil, let id = Bundle.main.bundleIdentifier ?? Optional(ProcessInfo.processInfo.processName) else { return false }
+        defaults.removePersistentDomain(forName: id)
+        return defaults.persistentDomain(forName: id) == nil
+    }
+
     public func bool(_ k: String) -> Bool {
         guard let v = volatile?.get(k) else { return iniFile != nil ? iniInt32(k) != 0 : defaults.bool(forKey: k) }
         return (v as? Bool) ?? false

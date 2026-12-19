@@ -1,23 +1,28 @@
 # Architecture
 
-This page shows how the parts of MacRufus fit together and where to find each one. It is written for contributors.
+This page is for contributors. It shows how the parts of MacRufus fit together and where to find each one.
 
 MacRufus is a port of Rufus 4.16, not a rewrite. The Swift code follows Rufus' C sources function by function and
-cites them in comments, for example `format.c FormatThread()` or `iso.c:1234`. The porting rules are in
-[AGENTS.md](../AGENTS.md). The testing tools are described in [TESTING.md](TESTING.md).
+cites them in comments, for example `format.c FormatThread()` or `iso.c:1234`. It also follows the fixes Rufus
+made after that release, up to the commit that `rufus_ported` names in [`UPSTREAM`](../UPSTREAM). The porting
+rules are in [AGENTS.md](../AGENTS.md). The testing tools are described in [TESTING.md](TESTING.md).
+
+The page starts with the build targets and the split between the GUI and the root helper. It then follows a job
+through the helper (`FormatThread`), and ends with the parts of the GUI: image scanning, updates, keyboard
+handling and localization.
 
 - [Targets](#targets)
 - [The GUI and the privileged helper](#the-gui-and-the-privileged-helper)
   - [Launching the helper](#launching-the-helper)
   - [The `--pipe` protocol](#the---pipe-protocol)
   - [What the helper refuses to trust](#what-the-helper-refuses-to-trust)
-- [Keyboard handling](#keyboard-handling)
 - [FormatThread](#formatthread)
   - [File systems](#file-systems)
   - [Writing files](#writing-files)
   - [Boot records and images](#boot-records-and-images)
 - [Image scanning](#image-scanning)
 - [Updates](#updates)
+- [Keyboard handling](#keyboard-handling)
 - [Localization](#localization)
 - [Debug commands and hooks](#debug-commands-and-hooks)
 - [Following upstream Rufus](#following-upstream-rufus)
@@ -46,7 +51,7 @@ The app sends the job to the helper as JSON on stdin. The helper answers with on
 | `MacRufus` | user | Main window and dialogs, image scan, downloads, update check. Never writes to a disk. |
 | `macrufus-helper` | root | One job, then exits: `FormatThread` (format.c) or "Save drive image". |
 | `RufusCore` | both | The job contract, Rufus' UI rules, image scanning, partitioning, FormatEx layouts, settings, updates. |
-| `CBled`, `CCdio`, `CMsSys`, `CSyslinux`, `CExt2fs` | helper | Rufus' own copies of Bled, libcdio, ms-sys, Syslinux and e2fsprogs. |
+| `CBled`, `CCdio`, `CMsSys`, `CSyslinux`, `CExt2fs` | helper | Rufus' own copies of Bled, libcdio, ms-sys, Syslinux and e2fsprogs. The image scan in `RufusCore` uses `CBled`, `CCdio` and the boot record tests of `CMsSys` too. |
 | `CNTFS3G` | both | NTFS-3G (libntfs-3g and mkntfs) without FUSE, with a raw-device I/O layer. |
 | `CWimlib` | both | wimlib 1.14.5, linked against `CNTFS3G`. Runs in process, as in Rufus. |
 
@@ -58,8 +63,8 @@ Where to look:
 - **The helper:** `macrufus-helper/main.swift`. Saving a drive image is `Drive/DriveImageSaver.swift`.
 - **The contract:** `RufusCore/Contract.swift` defines `FormatJob`, `ImgReport`, `HelperMessage` and the Rufus
   enums.
-- **Other shared code:** partition planning (`CreatePartition.swift`), FormatEx layouts (`FormatEx*.swift`), updates
-  (`Update.swift`), version (`Version.swift`), and the Fido, registry hive, BCD, FFU and VHD/VHDX code.
+- **Other shared code:** partition planning (`CreatePartition.swift`), FormatEx layouts (`FormatEx*.swift`),
+  updates (`Update.swift`), version (`Version.swift`), and the Fido, registry hive, BCD, FFU and VHD/VHDX code.
 - **NTFS-3G glue:** `CNTFS3G/glue/` and `include/macrufus_ntfs.h`, described in its `VENDOR.md`.
 - **wimlib:** `RufusCore/WimLib.swift`. A hook serves Rufus' `"image|path"` WIM names.
 
@@ -94,8 +99,8 @@ consent prompt (`Drive/AuthOpen.swift`).
   never receive this version's job.
 - If the app was replaced or deleted, START ends with a message that says so.
 
-**Debug builds.** With `MACRUFUS_ALLOW_VIRTUAL=1`, a job whose target is a disk image runs in a plain child process,
-without the administrator prompt.
+**Debug builds.** With `MACRUFUS_ALLOW_VIRTUAL=1`, a job whose target is a disk image runs in a plain child
+process, without the administrator prompt.
 
 ### The `--pipe` protocol
 
@@ -123,11 +128,12 @@ One socket carries everything. No job files or log files are used.
 
 A file or a pipe on stdin, as used by scripts, has no such meaning.
 
-**Localization.** The helper does not localize anything. It sends Rufus `MSG_` IDs and their arguments. The GUI
-renders them in the selected language, in the places Rufus would use: the status bar, the progress bar text and
-the log.
+**Tests and scripts.** `macrufus-helper <job.json>` runs the same code with the job in a file.
 
-`macrufus-helper <job.json>` runs the same code with the job in a file, for tests and scripts.
+**Localization.** The helper has no translations. It sends Rufus `MSG_` IDs and their arguments. The GUI
+renders them in the selected language, in the places Rufus would use: the status bar, the progress bar text and
+the log. The one localized text the helper writes itself is the summary in the bad blocks log file: the GUI puts
+the text of `MSG_011` in the job.
 
 ### What the helper refuses to trust
 
@@ -187,28 +193,6 @@ Rufus locks it:
 **Interrupted helpers.** On SIGTERM, SIGINT or SIGHUP, `FS/VolumeCleanup.swift` unmounts what the helper mounted.
 The next helper on the same target recovers what a killed helper left behind. See
 [Recovery after a killed helper](TESTING.md#recovery-after-a-killed-helper).
-
-## Keyboard handling
-
-`MacRufus/WinDialogKeys.swift` (`DialogKeys`) implements the Windows `IsDialogMessage` for every window. It handles
-the Tab order, arrow key groups, Return, Esc, the initial focus, and the focus a window gets back when it is
-activated again.
-
-- It works over each dialog's `.rc` z-order (`RufusCore/DialogKeyboard.swift`). This is tested against `rufus.rc`
-  and was checked against Rufus 4.16 on Windows 11.
-- It runs from a local key monitor, because AppKit's key view loop depends on the macOS Keyboard navigation
-  setting.
-- The arrow keys follow Wine's `GetNextDlgGroupItem`, so they also reach static controls, as on Windows. Every view
-  of a `.other` entry gets an invisible `StaticFocus` subview to hold that focus.
-
-When you change the code:
-
-- A new focusable control needs a `DialogTemplates` entry and `canBecomeKeyView`.
-- Rufus' `SetFocus` and `WM_NEXTDLGCTL` calls become `DialogKeys.focus`. It selects an edit control's text, as
-  `DEFDLG_SetFocus` does.
-- Static controls need a view in the window's ID map. In the main window, this includes the labels, the progress
-  bar and the status bar.
-- A `SetWindowPos` call that changes the z-order at run time becomes `DialogKeys.setWindowPos`.
 
 ## FormatThread
 
@@ -271,7 +255,8 @@ whose sectors are neither 512 nor 4096 bytes are formatted with the macOS tool `
 - `RufusCore/FormatExReFS.swift` builds the ReFS 3.14 volume: containers, checkpoints, log control pages and every
   table. It uses size rules measured on Windows 11. It lays out the allocators' pages the way Windows' B+ tree code
   inserts, splits, coalesces and merges their rows.
-- The constant rows are in `FormatExReFSData.swift`, generated from the test fixtures by `scripts/gen-refs-data.py`.
+- The constant rows are in `FormatExReFSData.swift`, generated from the test fixtures by
+  `scripts/gen-refs-data.py`.
 - `RufusCore/ReFSVolume.swift` reads a volume back and checks it: checksums, tables, allocators and the files'
   clusters.
 - `RufusCore/ReFSFiles.swift` adds the files that `SetAutorun()` writes to the root of the volume. It stores them
@@ -348,7 +333,7 @@ goes into the job, so the helper does not scan the image again. Debug builds pri
 The update check is net.c's `CheckForUpdatesThread()` (`MacRufus/Updates.swift`). Its pure logic is in
 `RufusCore/Update.swift`. The update server is the `update/` directory of this repository, read from
 `raw.githubusercontent.com` (`RufusUpdateCheck.serverURL`). [SECURITY.md](../SECURITY.md#how-updates-are-verified)
-describes the checks from a security point of view.
+describes the checks from a security point of view. The release steps are in [RELEASE.md](RELEASE.md).
 
 **Flavors.** MacRufus ships as universal, arm64 and x64 builds (`MacRufusFlavour`). The flavor takes the place of
 Rufus' architecture in the version file name:
@@ -393,12 +378,32 @@ and its `.sig`. The script is checked with Rufus' key and decompressed with Bled
   data (`FidoScriptData.builtIn`) stays in use.
 - To offer a newer Fido, point `update/Fido.ver` at its release.
 
-The release steps are in [RELEASE.md](RELEASE.md).
+## Keyboard handling
+
+`MacRufus/WinDialogKeys.swift` (`DialogKeys`) implements the Windows `IsDialogMessage` for every window. It handles
+the Tab order, arrow key groups, Return, Esc, the initial focus, and the focus a window gets back when it is
+activated again.
+
+- It works over each dialog's `.rc` z-order (`RufusCore/DialogKeyboard.swift`). This is tested against `rufus.rc`
+  and was checked against Rufus 4.16 on Windows 11.
+- It runs from a local key monitor, because AppKit's key view loop depends on the macOS Keyboard navigation
+  setting.
+- The arrow keys follow Wine's `GetNextDlgGroupItem`, so they also reach static controls, as on Windows. Every view
+  of a `.other` entry gets an invisible `StaticFocus` subview to hold that focus.
+
+When you change the code:
+
+- A new focusable control needs a `DialogTemplates` entry and `canBecomeKeyView`.
+- Rufus' `SetFocus` and `WM_NEXTDLGCTL` calls become `DialogKeys.focus`. It selects an edit control's text, as
+  `DEFDLG_SetFocus` does.
+- Static controls need a view in the window's ID map. In the main window, this includes the labels, the progress
+  bar and the status bar.
+- A `SetWindowPos` call that changes the z-order at run time becomes `DialogKeys.setWindowPos`.
 
 ## Localization
 
-MacRufus uses Rufus' own translations. `Resources/loc/rufus.loc` is included unchanged. `RufusCore/Localization.swift`
-parses it, as parser.c and localization.c do.
+MacRufus uses Rufus' own translations. `Resources/loc/rufus.loc` is included unchanged.
+`RufusCore/Localization.swift` parses it, as parser.c and localization.c do.
 
 - User-visible text comes from `loc.msg(id)` (`MSG_nnn`) and `loc.control(dialog, id)` (the dialog controls).
 - The few strings that Rufus has no equivalent for are in `MacRufusStrings`, in English and Hungarian. English is
@@ -432,6 +437,7 @@ Both are documented in [TESTING.md](TESTING.md).
 
 ## Following upstream Rufus
 
-`UPSTREAM` pins the Rufus release (tag and commit) and the Fido tag that MacRufus ports. `scripts/rufus-upstream.sh`
-and the weekly `Upstream` workflow (`.github/workflows/upstream.yml`) report new releases.
+`UPSTREAM` pins the Rufus release (tag and commit) and the Fido tag that MacRufus ports.
+`scripts/rufus-upstream.sh` and the weekly `Upstream` workflow (`.github/workflows/upstream.yml`) report new
+releases.
 [UPSTREAM.md](UPSTREAM.md) describes the script and how a release is ported.

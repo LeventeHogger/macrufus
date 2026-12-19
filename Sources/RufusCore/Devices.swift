@@ -22,6 +22,9 @@ public struct RawPartition: Sendable, Hashable {
     public var fsName: String              // Rufus FileSystemLabel spelling: "FAT", "FAT32", "NTFS", "exFAT", "UDF", "ext4"…; "" unknown
     public var autorunLabel: String?       // label= token of an autorun.inf at the root of the volume
     public var isUEFINTFS: Bool            // contains \EFI\Rufus\ntfs_x64.efi
+    /// False for the partitions GetDrivePartitionData() leaves out of SelectedDrive.nPartitions (drive.c:2039-2041,
+    /// 2075-2078): Rufus' own extra partition (0xEA), UEFI:NTFS, and on GPT the MSR and the ESP
+    public var counted = true
     public init(bsdName: String, volumeName: String, mountPoint: String?, fsName: String, autorunLabel: String? = nil, isUEFINTFS: Bool = false) {
         self.bsdName = bsdName; self.volumeName = volumeName; self.mountPoint = mountPoint; self.fsName = fsName
         self.autorunLabel = autorunLabel; self.isUEFINTFS = isUEFINTFS
@@ -80,6 +83,21 @@ public struct RufusDrive: Sendable, Hashable, Identifiable {
                        registryID: raw.registryID == 0 ? nil : raw.registryID)
     }
 
+    /// The lines GetDrivePartitionData() logs when a drive is selected (drive.c:1962-2086).
+    /// MacRufus deviation: only what macOS tells without reading the drive. The geometry, the disk ID or GUID, the
+    /// boot record and the details of each partition need raw access, which only the helper has.
+    public func partitionDataLog(loc: Localization) -> [String] {
+        var l = ["Disk type: \(raw.removable ? "Removable" : "FIXED"), Disk size: "
+                 + "\(loc.sizeToHumanReadable(size, copyToLog: false, fakeUnits: false)), Sector size: \(raw.blockSize) bytes"]
+        switch raw.partitionStyle {
+        case 0 where raw.partitions.isEmpty: break
+        case 0: l.append("Partition type: MBR, NB Partitions: \(raw.partitions.count)")
+        case 1: l.append("Partition type: GPT, NB Partitions: \(raw.partitions.count)")
+        default: l.append("Partition type: RAW")
+        }
+        return l
+    }
+
     /// GetDrivePartitionData() subset the UI rules need.
     public var selectedDriveInfo: SelectedDriveInfo {
         var d = SelectedDriveInfo()
@@ -87,7 +105,7 @@ public struct RufusDrive: Sendable, Hashable, Identifiable {
         d.diskSize = size
         d.sectorSize = raw.blockSize
         d.partitionStyle = raw.partitionStyle
-        d.nPartitions = raw.partitions.count
+        d.nPartitions = raw.partitions.filter(\.counted).count
         d.fixedMedia = !raw.removable
         d.fsName = raw.partitions.first?.fsName ?? ""
         d.label = label
@@ -101,6 +119,8 @@ public struct DeviceListOptions: Sendable {
     public var enableVHDs = true                   // Alt-G (SETTING_DISABLE_VHDS)
     public var useFakeUnits = true                 // !UseProperSizeUnits (Alt-U)
     public var excludedDisks: Set<String> = []     // physical disks of "/" and of the app
+    public var ignoreVidPid: [UInt32] = []         // IgnoreUsb01…08: (VID << 16) | PID (dev.c:726-730)
+    public var usbDebug = false                    // Alt-. : the uuprintf() lines
     public init() {}
 }
 
@@ -150,7 +170,8 @@ public enum RufusDevices {
     public static func label(_ d: RawDisk) -> String {
         let mounted = d.partitions.filter { $0.mountPoint != nil }
         if let first = mounted.first {
-            if mounted.count == 1, let a = first.autorunLabel, !a.isEmpty { return a }
+            // The autorun.inf of the first letter, however many there are (drive.c:1354-1367)
+            if let a = first.autorunLabel, !a.isEmpty { return a }
             if !first.volumeName.isEmpty { return first.volumeName }
             return RufusConst.noLabel
         }
@@ -159,37 +180,90 @@ public enum RufusDevices {
     }
 
     /// GetDevices(): eliminations, display names, ascending size order (dev.c:575-1230).
-    public static func build(_ disks: [RawDisk], options o: DeviceListOptions, loc: Localization) -> [RufusDrive] {
+    public static func build(_ disks: [RawDisk], options o: DeviceListOptions, loc: Localization,
+                             log: (String) -> Void = { _ in }) -> [RufusDrive] {
         var out: [RufusDrive] = []
         for d in disks {
             if out.count >= maxDrives { break }
             let name = friendlyName(d, loc: loc)
             if d.isVHD {
-                // "Found VHD device" (dev.c:944-945). MacRufus deviation: disk images macOS attached itself
-                // (simulator runtimes, cryptexes) are left out, as Rufus leaves out Windows' Sandbox VHD
+                // MacRufus deviation: disk images macOS attached itself (simulator runtimes, cryptexes) are left
+                // out without a word, as there are dozens of them; Rufus leaves out Windows' Sandbox VHD
                 if d.isSystemImage { continue }
+                log("Found VHD device '\(name)'")
             } else if d.isCard && (!d.isUSB || (d.vid == 0 && d.pid == 0)) {
-                // card reader
+                log("Found card reader device '\(name)'")
             } else if !d.isUSB && !d.isUAS && d.removalPolicyRemovable {
                 // dev.c:948-955: SCSI/NVMe drives set for surprise removal (external Thunderbolt/PCIe drives here) are
                 // listed with Ctrl-Alt-F only; the HDD rule below still applies to them
-                if !o.listNonUSBRemovable { continue }
-            } else if !d.isUSB && (d.vid == -1 || d.pid == -1) {
-                continue        // most likely a system drive
+                if !o.listNonUSBRemovable {
+                    log("Found non-USB removable device '\(name)' => Eliminated")
+                    if o.usbDebug { log("If you *REALLY* need, you can enable listing of this device with <Ctrl><Alt><F>") }
+                    continue
+                }
+                log("Found non-USB removable device '\(name)'")
+            } else {
+                var str = "????:????"       // Couldn't figure VID:PID
+                if d.vid == -1 || d.pid == -1 {
+                    if !d.isUSB {
+                        // most likely a system drive
+                        if o.usbDebug { log("Found non-USB non-removable device '\(name)' => Eliminated") }
+                        continue
+                    }
+                } else {
+                    str = String(format: "%04X:%04X", d.vid, d.pid)
+                    // Also ignore USB devices that have been specifically flagged by the user
+                    if o.ignoreVidPid.contains(where: { $0 != 0 && d.vid == Int($0 >> 16) && d.pid == Int($0 & 0xffff) }) {
+                        log("Ignoring '\(name)' (\(str)), per user settings")
+                        continue
+                    }
+                }
+                // MacRufus deviation: neither the USB speed (usb_version[0] is "USB") nor the way the VID:PID was
+                // found (method_str) exist here
+                log("Found \(d.isUAS ? "UAS (" : "")USB\(d.isUAS ? ")" : "") device '\(name)' (\(str))")
             }
-            if d.size == 0 { continue }                 // no media
-            if d.size < minDriveSize { continue }
+            if d.size == 0 {
+                log("Device eliminated because it appears to contain no media")
+                continue
+            }
+            if d.size < minDriveSize {
+                log("Device eliminated because it is smaller than \(loc.sizeToHumanReadable(minDriveSize, copyToLog: false, fakeUnits: false))")
+                continue
+            }
             let lbl = label(d)
-            if !o.enableHDDs && !d.isVHD && !d.isCard && hddScore(d, friendlyName: name) > 0 { continue }
-            if !o.enableHDDs && d.isCard && d.size > maxDefaultListCardSize { continue }
-            if d.isVHD && lbl.lowercased().hasPrefix("bitdefender") && d.size <= 32 * 1024 * 1024 { continue }
-            if d.isVHD && !o.enableVHDs { continue }
-            if o.excludedDisks.contains(d.bsdName) { continue }
+            if !o.enableHDDs && !d.isVHD && !d.isCard, case let score = hddScore(d, friendlyName: name), score > 0 {
+                log("Device eliminated because it was detected as a Hard Drive or SSD (score \(score) > 0)")
+                if !o.listNonUSBRemovable {
+                    log("If this device is not a Hard Drive or SSD, please e-mail the author of this application")
+                }
+                log("NOTE: You can enable the listing of Hard Drives under 'advanced drive properties'")
+                continue
+            }
+            if !o.enableHDDs && d.isCard && d.size > maxDefaultListCardSize {
+                log("Device eliminated because it was detected as a card larger than \(loc.sizeToHumanReadable(maxDefaultListCardSize, copyToLog: false, fakeUnits: false))")
+                log("To use such a card, check 'List USB Hard Drives' under 'advanced drive properties'")
+                continue
+            }
+            if d.isVHD && lbl.lowercased().hasPrefix("bitdefender") && d.size <= 32 * 1024 * 1024 {
+                log("Device eliminated because it is a Bitdefender VHD")
+                continue
+            }
+            if d.isVHD && !o.enableVHDs {
+                log("Device eliminated because listing of VHDs is disabled (Alt-G)")
+                continue
+            }
+            if o.excludedDisks.contains(d.bsdName) {
+                // "Removing %c: from the list: This is the %s!" (dev.c:1146-1150)
+                log("Removing \(d.bsdName) from the list: This is the system disk or the disk from which MacRufus is running!")
+                continue
+            }
             let size = loc.sizeToHumanReadable(d.size, copyToLog: false, fakeUnits: o.useFakeUnits)
             let rtlMark = loc.rtl ? "\u{200F}" : ""
-            let letters = d.partitions.filter { $0.mountPoint != nil && !$0.isUEFINTFS }
+            // MSG_046 is decided on the letters before those of UEFI:NTFS are removed (dev.c:1121-1133)
+            let mounted = d.partitions.filter { $0.mountPoint != nil }
+            let letters = mounted.filter { !$0.isUEFINTFS }
             let display: String
-            if letters.isEmpty {
+            if mounted.isEmpty {
                 display = loc.msg(46, .s(lbl), .i(Int64(d.number)), .s(size))
             } else {
                 var s = letters.count >= 2 ? loc.msg(47) : lbl
@@ -307,11 +381,27 @@ public enum RufusDevices {
         return parts.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
+    /// Whether GetDrivePartitionData() counts a partition in SelectedDrive.nPartitions. `content` is IOMedia's
+    /// Content (the GPT type GUID, or a name or "0xNN" for an MBR type), `mediaName` the GPT partition name and
+    /// `volumeName` the FAT label, which Rufus reads from the boot sector at 0x2B.
+    static func isCounted(content: String, mediaName: String, volumeName: String) -> Bool {
+        let c = content.uppercased()
+        if c == "0XEA" { return false }                                             // RUFUS_EXTRA_PARTITION_TYPE
+        if c == "E3C9E316-0B5C-4DB8-817D-F92DF00215AE" { return false }             // PARTITION_MICROSOFT_RESERVED
+        if c == "C12A7328-F81F-11D2-BA4B-00A0C93EC93B" { return false }             // PARTITION_GENERIC_ESP
+        if mediaName == "UEFI:NTFS" { return false }
+        if (c == "0XEF" || c == "EFI") && (volumeName.hasPrefix("UEFI_NTFS") || volumeName.hasPrefix("RUFUS_BOOT")) { return false }
+        return true
+    }
+
     static func partitionInfo(disk: DADisk, bsd: String) -> RawPartition? {
         guard let desc = DADiskCopyDescription(disk) as? [String: Any] else { return nil }
-        let name = (desc[kDADiskDescriptionVolumeNameKey as String] as? String) ?? ""
+        var name = (desc[kDADiskDescriptionVolumeNameKey as String] as? String) ?? ""
         let path = (desc[kDADiskDescriptionVolumePathKey as String] as? URL)?.path
         let kind = (desc[kDADiskDescriptionVolumeKindKey as String] as? String) ?? ""
+        // macOS names a FAT volume without a label "NO NAME" (the filler of the boot sector's label field), where
+        // Windows' GetVolumeInformation() gives an empty label, which GetDriveLabel() turns into NO_LABEL
+        if kind == "msdos" && name == "NO NAME" { name = "" }
         let type = (desc[kDADiskDescriptionVolumeTypeKey as String] as? String) ?? ""
         let content = (desc[kDADiskDescriptionMediaContentKey as String] as? String) ?? ""
         // Skip the hidden EFI system partition, as Windows never mounts it
@@ -331,7 +421,10 @@ public enum RufusDevices {
             autorun = autorunLabel(URL(fileURLWithPath: p).appendingPathComponent("autorun.inf"))
             uefiNTFS = FileManager.default.fileExists(atPath: p + "/EFI/Rufus/ntfs_x64.efi")
         }
-        return RawPartition(bsdName: bsd, volumeName: name, mountPoint: path, fsName: fs, autorunLabel: autorun, isUEFINTFS: uefiNTFS)
+        var p = RawPartition(bsdName: bsd, volumeName: name, mountPoint: path, fsName: fs, autorunLabel: autorun, isUEFINTFS: uefiNTFS)
+        p.counted = isCounted(content: content, mediaName: (desc[kDADiskDescriptionMediaNameKey as String] as? String) ?? "",
+                              volumeName: name)
+        return p
     }
 
     /// get_token_data_file("label", autorun.inf)

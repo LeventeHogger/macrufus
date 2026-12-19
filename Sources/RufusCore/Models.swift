@@ -93,12 +93,30 @@ public struct SizeUnits: Codable, Sendable, Equatable {
     }
 }
 
+/// format.c:1796-1799, FormatThread()'s label: GetWindowTextU(hLabel, label, sizeof(label)) into
+/// char[UTF16_TO_UTF8_SIZE(MAX_LABEL_SIZE)] (GetWindowTextW() copies at most 96 UTF-16 units, and their UTF-8 must
+/// fit the buffer), then static_strcat(label, " (SILENT)") for silent installation media, which appends what fits.
+public func formatThreadLabel(_ text: String, appendSilent: Bool) -> String {
+    let size = RufusConst.labelBufferSize
+    var label = RufusParser.truncated(String(decoding: Array(text.utf16.prefix(size - 1)), as: UTF16.self), size: size)
+    if appendSilent && !label.contains(" (SILENT)") { label = RufusParser.truncated(label + " (SILENT)", size: size) }
+    return label
+}
+
+/// ToValidLabel()'s wLabel (format.c:271-273): utf8_to_wchar_no_alloc(Label, wLabel, MAX_LABEL_SIZE) keeps the first
+/// MAX_LABEL_SIZE UTF-16 units of the label (a surrogate pair is kept whole or not at all).
+private func validLabelUnits(_ s: String) -> [UInt16] {
+    var u = Array(s.utf16.prefix(RufusConst.maxLabelSize))
+    if let last = u.last, (0xD800...0xDBFF).contains(last) { u.removeLast() }
+    return u
+}
+
 /// Port of Rufus ToValidLabel(Label, bFAT=TRUE) (format.c), used for FAT32 *and* exFAT.
 public func sanitizedFATLabel(_ s: String, diskSize: UInt64 = 0, log: ((String) -> Void)? = nil) -> String {
     // Rufus walks UTF-16 code units (WCHAR): an astral character becomes two underscores
     let unauthorized = Set("*?,;:/\\|+=<>[]\"".utf16)
     var out: [UInt16] = []
-    for u in s.utf16 {
+    for u in validLabelUnits(s) {
         if unauthorized.contains(u) { continue }
         if u >= 0x80 { out.append(0x5F); continue }   // A FAT label that contains extended chars will be rejected
         if u == 0x09 || u == 0x2E { out.append(0x5F); continue }
@@ -115,9 +133,7 @@ public func sanitizedFATLabel(_ s: String, diskSize: UInt64 = 0, log: ((String) 
     return String(decoding: out, as: UTF16.self)
 }
 
-/// ToValidLabel(Label, bFAT=FALSE) for NTFS/UDF/ReFS: tab and '.' become '_', at most 32 UTF-16 units.
+/// ToValidLabel(Label, bFAT=FALSE) for NTFS/UDF/ReFS: tab and '.' become '_', at most MAX_LABEL_SIZE UTF-16 units.
 public func sanitizedNTFSLabel(_ s: String) -> String {
-    var out = s.utf16.map { ($0 == 0x09 || $0 == 0x2E) ? UInt16(0x5F) : $0 }
-    if out.count > 32 { out = Array(out[0..<32]) }
-    return String(decoding: out, as: UTF16.self)
+    String(decoding: validLabelUnits(s).map { ($0 == 0x09 || $0 == 0x2E) ? UInt16(0x5F) : $0 }, as: UTF16.self)
 }

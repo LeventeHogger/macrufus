@@ -163,7 +163,7 @@ public enum Bled {
     /// Returns bled's result; on success any trailing partial sector is padded and written.
     public static func uncompress(srcFD: Int32, dstFD: Int32, type: UInt8, sectorSize: Int,
                                   progress: @escaping (Int64) -> Void, isCancelled: @escaping () -> Bool,
-                                  log: @escaping (String) -> Void) -> Int64 {
+                                  log: @escaping (String) -> Void, finished: () -> Void = {}) -> Int64 {
         Bled.sectorSize = sectorSize
         secBuf = [UInt8](repeating: 0, count: sectorSize)
         secBufPos = 0
@@ -176,6 +176,7 @@ public enum Bled {
         let r = withLibrary(bufferSize: 256 * 1024, sectorWrites: true) {
             bled_uncompress_with_fds(srcFD, dstFD, Int32(type))
         }
+        finished()      // bled_exit(); uprintfs("\r\n"): the progress markers end before the notice (format.c:1304-1306)
         if r >= 0 && secBufPos != 0 {
             log("Notice: Compressed image data didn't end on block boundary.")
             for i in secBufPos..<sectorSize { secBuf[i] = 0 }

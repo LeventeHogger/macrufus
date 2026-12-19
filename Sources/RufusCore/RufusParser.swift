@@ -260,10 +260,11 @@ public enum RufusParser {
         var result: [UInt32]?
         while j != n && !done {
             let start = i
-            var curly = 0
+            // unsigned int curly_count (parser.c:847): a '}' without its '{' wraps around, and the line runs on
+            var curly: UInt32 = 0
             while (curly > 0 || (wbuf[i] != 0x0A && wbuf[i] != 0x0D)) && wbuf[i] != 0 {
-                if wbuf[i] == 0x7B { curly += 1 }
-                if wbuf[i] == 0x7D { curly -= 1 }
+                if wbuf[i] == 0x7B { curly &+= 1 }
+                if wbuf[i] == 0x7D { curly &-= 1 }
                 i += 1
             }
             let end = i
@@ -345,7 +346,8 @@ public enum RufusParser {
 
     /// parser.c replace_char()
     public static func replaceChar(_ s: String, _ c: Character, _ rep: String) -> String {
-        s.replacingOccurrences(of: String(c), with: rep)
+        // .literal: every occurrence, as the byte loop of Rufus, also before a combining mark
+        s.replacingOccurrences(of: String(c), with: rep, options: .literal)
     }
 
     /// Rufus' static_strcpy()/safe_strcpy() into a char[size] buffer: at most size-1 bytes.

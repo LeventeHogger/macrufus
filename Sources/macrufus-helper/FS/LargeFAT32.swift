@@ -10,7 +10,7 @@ struct LargeFAT32Formatter {
     func format(device: String, offset: UInt64, size: UInt64, sectorSize: UInt64, clusterSize: UInt32, label: String,
                 flags: FormatFlags) throws {
         let progress = !flags.contains(.noProgress)
-        if progress { e.info("MSG_222", ["Large FAT32"]) }
+        if progress { e.infoDebug("MSG_222", ["Large FAT32"]) }
         let volumeID = fatVolumeID()
 
         let dev: RawDevice
@@ -44,12 +44,13 @@ struct LargeFAT32Formatter {
         // First zero out ReservedSect + FatSize * NumFats + SectorsPerCluster
         let systemArea = UInt64(g.reservedSectors) + UInt64(g.numFATs) * UInt64(g.fatSize) + UInt64(g.sectorsPerCluster)
         e.log("Clearing out \(systemArea) sectors for reserved sectors, FATs and root cluster...")
-        // Rufus zeroes in bursts of 128 sectors; we use larger bursts (same result) and report the same totals
+        // Rufus zeroes whole bursts of 128 sectors while i < SystemAreaSize + BurstSize - 1 (format_fat32.c:427),
+        // which is one burst more than the area needs. Larger writes here, the same sectors and totals.
         let burst: UInt64 = 128
         let big = UnsafeMutableRawBufferPointer.allocate(byteCount: Int(8 * MB), alignment: 16384)
         defer { big.deallocate() }
         memset(big.baseAddress!, 0, big.count)
-        let end = (systemArea + burst - 1) / burst * burst
+        let end = (systemArea + burst - 1 + burst - 1) / burst * burst
         var i: UInt64 = 0
         while i < end {
             if progress { e.progressInfo(.format, "MSG_217", i, systemArea + burst) }
@@ -77,7 +78,7 @@ struct LargeFAT32Formatter {
         dev.sync()
 
         if !flags.contains(.noBoot), let w = writePBR {
-            if progress { e.info("MSG_229") }
+            if progress { e.infoDebug("MSG_229") }
             do { try w(device) } catch {
                 // Non fatal error, but the drive probably won't boot
                 e.log("Could not write partition boot record - drive may not boot...")

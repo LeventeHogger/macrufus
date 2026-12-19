@@ -173,7 +173,8 @@ final class RufusBoot: BootComponent {
         case .fat32:
             e.log("Using \(name) FAT32 partition boot record")
             let kind = try BootRecords.pbrKind(job, report: r, fs: .fat32)
-            for i in 0..<2 {
+            var i = 0
+            while i < 2 {
                 let which = i == 1 ? "secondary" : "primary"
                 if !t.call(sectorSize: ss, { is_fat_32_fs($0) }) {
                     e.log("New volume does not have a \(which) FAT32 boot sector - aborting")
@@ -194,8 +195,10 @@ final class RufusBoot: BootComponent {
                 // Disk Drive ID needs to be corrected on XP
                 if !t.call(sectorSize: ss, { write_partition_physical_disk_drive_id_fat32($0) }) { break }
                 t.offset += 6 * ss
+                i += 1
             }
-            // Rufus returns TRUE here even when the loop broke out early
+            // A boot sector that could not be written is a failure (format.c:1052-1053)
+            if i < 2 { throw fail() }
         case .ntfs:
             e.log("Using \(name) NTFS partition boot record")
             guard t.call(sectorSize: ss, { is_ntfs_fs($0) }) else {

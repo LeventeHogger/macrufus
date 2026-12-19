@@ -71,6 +71,11 @@ final class RufusEmitter {
         var m = HelperMessage(t: .info); m.id = id; m.args = args; m.timeoutMs = timeoutMs; send(m)
     }
 
+    /// PrintInfoDebug(timeout, msg_id, args…): as info(), and the English text in the log
+    func infoDebug(_ id: String, _ args: [String] = [], timeoutMs: Int = 0) {
+        var m = HelperMessage(t: .info); m.id = id; m.args = args; m.timeoutMs = timeoutMs; m.debug = true; send(m)
+    }
+
     /// UpdateProgress(op, percent); percent < 0 advances one slot. Throttled like ui.c (bar redraw every 25 ms).
     func progress(_ op: RufusOp, _ percent: Double) {
         let now = Date()

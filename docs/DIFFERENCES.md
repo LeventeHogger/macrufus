@@ -1,36 +1,60 @@
 # Differences from Rufus on Windows
 
-This page lists every place where MacRufus behaves differently from Rufus 4.16 on Windows. Everything not listed
-here works as in Rufus.
+MacRufus is a port of Rufus 4.16, with the fixes Rufus made after that release (see the
+[changelog](../CHANGELOG.md)). It makes the same decisions, shows the same messages and writes the same drives as
+Rufus does on Windows. This page lists every place where it does not. Anything not listed here works as in Rufus.
 
-Rufus relies on Windows for several jobs: formatting (`FormatEx`), DISM, `bcdboot`, `bcdedit` and the registry.
-MacRufus does these jobs itself. The results were compared with what Windows produces, and they match except
-where this page says otherwise.
+Rufus leaves several jobs to Windows: formatting (`FormatEx`), DISM, `bcdboot`, `bcdedit` and the registry.
+MacRufus does these jobs itself. The results were compared with what Windows produces, and they match except where
+this page says otherwise.
 
-Each entry has four parts:
+Shortcuts are written with the Mac keys. Rufus' Alt is Option on a Mac, and Ctrl is Control: Rufus' Alt-C is
+Option+C here. See [Keyboard shortcuts](USAGE.md#keyboard-shortcuts).
 
-- **Rufus:** what Rufus does on Windows.
-- **MacRufus:** what MacRufus does.
-- **Why:** the reason for the difference.
-- **For you:** whether it changes anything for you.
+## At a glance
 
-Rarely relevant byte-level details are collected in [Technical details](#technical-details) at the end.
+| Area | Difference | What it means for you |
+|---|---|---|
+| [Not available](#not-available-on-macos) | Option+C cannot reset a USB port | Replug the drive by hand |
+| | A differencing VHD or VHDX finds its parent by relative path only | Keep the parent next to the child image |
+| | `-z` and `-g` are accepted and do nothing | Nothing |
+| | `IgnoreDisk01` to `IgnoreDisk08` are not read | Hide a drive with `IgnoreUsb01` to `IgnoreUsb08` |
+| | Option+Plus and Option+Minus do not change the priority of the work | Nothing |
+| | No log lines about Windows language packs | Nothing |
+| [Windows checks](#windows-checks-that-do-not-apply) | ReFS needs no Windows edition | ReFS is offered on every Mac |
+| | Windows To Go is set up from the image, not by the host's `bcdboot` | Nothing |
+| | The edition list does not preselect the host's Windows edition | Choose the edition yourself |
+| [Added by MacRufus](#added-by-macrufus) | The finished drive is mounted read-only | Replug the drive to add files |
+| | The Mac stays awake during an operation | Long operations are not interrupted |
+| | DD writes are read back and compared | DD writes take longer; Control+Option+V turns it off |
+| | Two failures that Rufus passes over are errors | An error instead of an incomplete drive |
+| | Access errors name the macOS privacy switch | The message says how to fix it |
+| [macOS equivalents](#macos-equivalents) | Settings are in the user defaults; one instance per user | Nothing |
+| | Updates replace the app in place and keep your build | Nothing |
+| | The Windows ISO download preselects the architecture MacRufus runs as | Check it before you download |
+| | Attached disk images take the place of mounted VHDs | Nothing |
+| | Control+Option+F lists external Thunderbolt, USB4 and PCIe drives | Nothing |
+| | After Option+P, macOS mounts the ESP by itself | The partition may appear in Finder |
+| | Option+O names the image after the disc name macOS reports | The suggested file name can differ |
+| | The log says less about a drive | Nothing |
+| [File systems](#file-systems) | MacRufus writes the volumes itself | Nothing: the volumes match Windows' |
+| | Serial numbers, GUIDs and timestamps are new on every format | Nothing |
+| | Short FAT names use the code page of the Mac's region | Nothing |
+| | UDF is always revision 2.01 | Only matters if you set `UseUdfVersion` |
+| | Other formatters on sectors that are not 512 or 4096 bytes | A working volume with another layout |
+| [Windows images](#windows-images) | Registry hives are edited without Windows | Nothing |
+| [Interface](#interface) | Windows keyboard rules, with one exception | See the entry |
+| | macOS fonts in the Windows layout | Text looks slightly different |
+| | The ISO download dialog follows dark mode | Nothing |
+| | Panels and the menu bar follow the macOS language | They can be in another language |
 
-Shortcuts are written with Rufus' Windows keys. On a Mac, Alt is Option and Ctrl is Control. See
-[Keyboard shortcuts](USAGE.md#keyboard-shortcuts).
+Each entry below has the same four parts: what **Rufus** does on Windows, what **MacRufus** does, **why** they
+differ, and what it means **for you**. Byte-level details that never show in use are collected in
+[Technical details](#technical-details).
 
-- [Not possible on macOS](#not-possible-on-macos)
-- [Windows checks that do not apply](#windows-checks-that-do-not-apply)
-- [Deliberate differences](#deliberate-differences)
-- [Drives and disk images](#drives-and-disk-images)
-- [File systems](#file-systems)
-- [Windows images](#windows-images)
-- [Keyboard, windows and language](#keyboard-windows-and-language)
-- [Technical details](#technical-details)
+## Not available on macOS
 
-## Not possible on macOS
-
-### Resetting a USB port (Alt-C)
+### Resetting a USB port (Option+C)
 
 - **Rufus:** resets the USB port of the selected drive.
 - **MacRufus:** cannot reset the port. The log asks you to unplug the drive and plug it in again.
@@ -46,19 +70,31 @@ Shortcuts are written with Rufus' Windows keys. On a Mac, Alt is Option and Ctrl
 - **Why:** those Windows paths have no meaning on a Mac.
 - **For you:** keep the parent image next to the child image, or where its relative path points.
 
-A VHDX log that was not replayed is replayed in memory. MacRufus never writes to the image file.
-
 ### Command-line options `-z` and `-g`
 
 - **Rufus:** `-z` forces a Windows version. `-g` releases the console.
-- **MacRufus:** accepts both options. `-z` has no effect. `-g` has no console to release.
+- **MacRufus:** accepts both options. Neither has an effect.
 - **Why:** there is no host Windows version to force, and macOS apps have no console.
 - **For you:** nothing. Scripts that pass these options still work.
+
+### Ignoring a disk by its GUID (`IgnoreDisk01` to `IgnoreDisk08`)
+
+- **Rufus:** leaves out a GPT disk whose GUID one of these settings names.
+- **MacRufus:** does not read these settings. `IgnoreUsb01` to `IgnoreUsb08`, which name a VID:PID, work.
+- **Why:** the GUID is stored on the drive, and MacRufus does not read a drive while it lists drives.
+- **For you:** hide a drive by its VID:PID instead.
+
+### Thread priority (Option+Plus, Option+Minus)
+
+- **Rufus:** raises or lowers the priority of the threads that do the work, and stores the value.
+- **MacRufus:** stores and shows the value. The helper always runs at the normal priority.
+- **Why:** the work is done by a separate process, which macOS schedules.
+- **For you:** nothing.
 
 ### Language packs
 
 - **Rufus:** logs lines about the Windows language packs.
-- **MacRufus:** does not print these lines.
+- **MacRufus:** does not log these lines.
 - **Why:** macOS has no language packs.
 - **For you:** nothing.
 
@@ -66,29 +102,32 @@ A VHDX log that was not replayed is replayed in memory. MacRufus never writes to
 
 ### ReFS without a Windows edition check
 
-- **Rufus:** offers ReFS for fixed drives of 512 MB and larger once VDS is turned on with Alt-V. It also requires
+- **Rufus:** offers ReFS for fixed drives of 512 MB and larger once VDS is turned on with Option+V. It also requires
   Windows 8.1 or later. From Windows build 16226, it requires the Enterprise or Pro for Workstations edition.
-- **MacRufus:** offers ReFS under the same drive and VDS conditions. It does not check for a Windows edition,
-  because it writes the ReFS volume itself.
-- **Why:** there is no Windows edition on a Mac.
-- **For you:** ReFS is available on any Mac, under the same drive conditions as in Rufus.
+- **MacRufus:** offers ReFS under the same drive and VDS conditions, on every Mac.
+- **Why:** MacRufus writes the ReFS volume itself, so no Windows edition is involved.
+- **For you:** ReFS is available on any Mac. Like Windows, MacRufus refuses a ReFS volume smaller than 1088 MiB, so
+  the format fails on drives between 512 MB and 1 GB.
 
-Two further points:
-
-- VDS changes only the log and the progress steps. The volumes are the same as those of Rufus' other format path.
-- Like Windows, MacRufus refuses to create a ReFS volume smaller than 1088 MiB. On drives between 512 MB and 1 GB,
-  the format therefore fails.
+VDS changes only the log and the progress steps. The volumes are the same as those of Rufus' other format path.
 
 ### Windows To Go on a non-Windows host
 
-- **Rufus:** runs `bcdboot` of the Windows it runs on, which names the boot entry. Rufus also checks the version
-  of that Windows.
-- **MacRufus:** configures Windows To Go from the image. The name of the boot entry comes from the image. Rufus'
-  checks of the host Windows version do not apply.
+- **Rufus:** runs the `bcdboot` of the Windows it runs on, which names the boot entry. Rufus also checks the
+  version of that Windows.
+- **MacRufus:** sets up Windows To Go from the image. The name of the boot entry comes from the image. The checks
+  of the host Windows version do not apply.
 - **Why:** the host is macOS.
 - **For you:** nothing.
 
-## Deliberate differences
+### Preselected edition in the Windows User Experience dialog
+
+- **Rufus:** preselects the edition of the Windows it runs on, when the image has it.
+- **MacRufus:** preselects the entry that Rufus preselects when no edition matches.
+- **Why:** a Mac has no Windows edition.
+- **For you:** choose the edition you want from the list.
+
+## Added by MacRufus
 
 ### The finished drive is mounted read-only
 
@@ -116,6 +155,16 @@ Two further points:
 - **Why:** it confirms that the drive holds the image.
 - **For you:** DD writes take longer while verification is on.
 
+### Errors that Rufus passes over
+
+- **Rufus:** in two places a failure does not end the operation:
+  - "Fast zeroing" cannot read a block of the drive: the drive still ends as done.
+  - A file of an ISO cannot be created or read right after a subfolder was copied: the rest of that folder is
+    skipped, and the drive still ends as done.
+- **MacRufus:** reports an error in both cases.
+- **Why:** a drive that is not complete should not look finished.
+- **For you:** an error instead of a drive with missing data.
+
 ### Error messages for macOS privacy protection
 
 - **Rufus:** shows a generic access error.
@@ -123,6 +172,17 @@ Two further points:
   in **Privacy & Security**: **Files & Folders** or **Full Disk Access**.
 - **Why:** macOS privacy protection has no Windows counterpart.
 - **For you:** the message tells you how to fix the problem. See [Using MacRufus](USAGE.md#permissions).
+
+## macOS equivalents
+
+### Settings and running instances
+
+- **Rufus:** stores its settings in the Windows registry. Only one Rufus runs per computer. Option+R deletes the
+  registry key.
+- **MacRufus:** stores its settings in the macOS user defaults. Only one MacRufus runs per user. Option+R deletes
+  the user defaults.
+- **Why:** these are the macOS equivalents.
+- **For you:** a portable `rufus.ini` works as in Rufus. See [Portable mode](USAGE.md#portable-mode).
 
 ### Updates
 
@@ -139,15 +199,6 @@ Two further points:
 - **Why:** the Mac's own architecture is the closest equivalent.
 - **For you:** check the architecture before you download.
 
-### Settings and running instances
-
-- **Rufus:** stores its settings in the Windows registry. Only one Rufus runs per computer.
-- **MacRufus:** stores its settings in the macOS user defaults. Only one MacRufus runs per user.
-- **Why:** these are the macOS equivalents.
-- **For you:** a portable `rufus.ini` works as in Rufus. See [Portable mode](USAGE.md#portable-mode).
-
-## Drives and disk images
-
 ### Disk images as targets
 
 - **Rufus:** lists mounted VHDs as target drives. It leaves out the Windows Sandbox VHD.
@@ -157,7 +208,7 @@ Two further points:
   holds a mounted VHD fails because the drive cannot be locked.
 - **For you:** see [Disk images](USAGE.md#disk-images).
 
-### Listing non-USB drives (Ctrl-Alt-F)
+### Listing non-USB drives (Control+Option+F)
 
 - **Rufus:** also lists the drives that Windows reports with a removable policy.
 - **MacRufus:** also lists external Thunderbolt, USB4 and PCIe drives.
@@ -165,21 +216,30 @@ Two further points:
   policy.
 - **For you:** these drives appear in the list after you press Control+Option+F.
 
-### Switching the ESP (Alt-P)
+### Switching the ESP (Option+P)
 
-- **Rufus:** switches the EFI system partition (ESP) to another partition type and back. Turning it back clears
-  the stored slot numbered after the partition.
+- **Rufus:** switches the EFI system partition (ESP) to another partition type and back, and mounts it.
 - **MacRufus:** switches the partition the same way. macOS then reads the new partition table and mounts the
-  partition by itself. Turning it back clears the stored slot that matches the partition.
+  partition by itself.
 - **Why:** macOS mounts partitions automatically.
 - **For you:** the partition may appear in Finder after the switch.
 
-### Saving a disc as an image (Alt-O)
+### Saving a disc as an image (Option+O)
 
 - **Rufus:** names the image file after the disc's volume name, as Windows reports it.
 - **MacRufus:** names the file after the volume name as macOS reports it.
 - **Why:** macOS and Windows can read a different name from the same disc.
 - **For you:** on a disc with a Joliet name, the suggested file name can differ from Rufus'.
+
+### What the log says about a drive
+
+- **Rufus:** logs each drive it finds with its USB speed and the way it found the VID:PID. When you select a
+  drive, the log describes it in full: geometry, disk ID, boot record and every partition.
+- **MacRufus:** logs the same lines without the USB speed. For a selected drive it logs the disk type, the size,
+  the sector size, the partition scheme and the number of partitions.
+- **Why:** the other details need to read the drive. Only the helper reads drives, and it runs with your password
+  when an operation starts.
+- **For you:** nothing. The log is shorter.
 
 ## File systems
 
@@ -236,6 +296,15 @@ Two further points:
 - **For you:** short names match those a Windows PC in your region creates. For Chinese, Japanese and Korean, see
   [Chinese, Japanese and Korean code pages](#chinese-japanese-and-korean-code-pages).
 
+### UDF revision with VDS
+
+- **Rufus:** with VDS turned on (Option+V), formats UDF in the revision that the `UseUdfVersion` setting names, such
+  as 2.50. Without the setting, Windows chooses the revision: 2.01.
+- **MacRufus:** always formats UDF 2.01. When the setting names another revision, the log says that it is not
+  used.
+- **Why:** MacRufus writes UDF volumes itself, and reproduces the revision that Windows creates by default.
+- **For you:** nothing, unless you set `UseUdfVersion` by hand.
+
 ### Drives with unusual sector sizes
 
 - **Rufus:** formats NTFS and UDF with `FormatEx` on any sector size.
@@ -259,7 +328,7 @@ Two further points:
 - **Why:** macOS has no registry.
 - **For you:** nothing.
 
-## Keyboard, windows and language
+## Interface
 
 ### Keyboard
 
@@ -299,7 +368,8 @@ Two further points:
 
 ## Technical details
 
-These details affect only the bytes on the drive. They make no difference when you use the drive.
+These details affect only the bytes on the drive or lines of the log. They make no difference when you use the
+drive.
 
 ### NTFS upgrade
 
@@ -330,3 +400,28 @@ and 64 KB clusters. The exceptions:
 
 For the code pages 932, 936, 949 and 950, MacRufus uses the macOS conversion tables instead of Windows' tables.
 They differ in a few hundred rarely used characters.
+
+### VHDX images with a pending log
+
+A VHDX log that was not replayed is replayed in memory. MacRufus never writes to the image file.
+
+### Read-only `.conf` files in an EFI boot image
+
+When an ISO keeps its EFI files only in an EFI boot image, Rufus copies them out with their attributes and then
+cannot rewrite a read-only `.conf` file with the drive's label. MacRufus rewrites the file first and sets the
+attributes afterwards.
+
+### Clusters of `md5sum.txt`
+
+With runtime UEFI media validation, Rufus appends to `md5sum.txt` while it copies the files, so the clusters of
+`md5sum.txt` lie between those of the other files. MacRufus creates the file first, as Rufus does, and writes
+its content after the last file. The directory entry is in the same place; the clusters are not.
+
+### The bad blocks log file
+
+The file has macOS line ends (LF). Rufus writes Windows line ends (CRLF).
+
+### Secure Boot data after the `.sbat` section
+
+Rufus reads the SBAT entries of a bootloader up to the next zero byte of the file, which can lie after the `.sbat`
+section. MacRufus stops at the end of the section.

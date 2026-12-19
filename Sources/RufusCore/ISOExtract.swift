@@ -17,7 +17,8 @@ public protocol ISOExtractTarget: AnyObject {
     var displayRoot: String { get }
     /// _mkdirU(): create one directory (the parent exists). Errors are ignored by the caller, like Rufus does.
     func makeDirectory(_ rel: String) throws
-    /// CreatePreallocatedFile(…, CREATE_NEW, size): the file must not exist; its size is set to `size` up front.
+    /// CreatePreallocatedFile(…, size): the file's size is set to `size` up front. A file that exists is overwritten
+    /// in place (CREATE_ALWAYS); where Rufus uses CREATE_NEW, the caller checks exists() first.
     func createFile(_ rel: String, size: UInt64) throws -> ISOFileSink
     func setTimes(_ rel: String, created: Date?, modified: Date?, accessed: Date?) throws
     func exists(_ rel: String) -> Bool
@@ -31,6 +32,8 @@ public protocol ISOExtractTarget: AnyObject {
     func listDirectory(_ rel: String) -> [(name: String, hidden: Bool)]?
     /// compact.exe /u on one file: true if it was NTFS-compressed and now is not.
     func uncompress(_ rel: String) throws -> Bool
+    /// The dwFlagsAndAttributes of CreatePreallocatedFile(): read-only, hidden, system (iso.c:2075).
+    func setAttributes(_ rel: String, _ attributes: UInt8)
 }
 
 /// An error that keeps the errno of the call that failed, so that it can be told apart as Rufus tells
@@ -87,9 +90,11 @@ extension ISOExtractTarget {
     public func listDirectory(_ rel: String) -> [(name: String, hidden: Bool)]? { nil }
     public func uncompress(_ rel: String) throws -> Bool { false }
 
-    /// fopen(path, "wb") + fwrite + fclose (replace the file's content)
+    public func setAttributes(_ rel: String, _ attributes: UInt8) {}
+
+    /// fopen(path, "wb") + fwrite + fclose: an existing file is overwritten in place (CREATE_ALWAYS), which keeps
+    /// its directory entry where it is. Every writer's createFile() does that for a file that exists.
     public func writeFile(_ rel: String, _ data: Data) throws {
-        if exists(rel) { try remove(rel) }
         let s = try createFile(rel, size: UInt64(data.count))
         try data.withUnsafeBytes { try s.write($0) }
         try s.close()
@@ -127,7 +132,7 @@ public struct ISOExtractOptions {
     /// again for every copy); nil when it is missing or its signature does not validate.
     public var ownC32: [Data?] = [nil, nil]
     /// WimSplitFile(image|/sources/install.wim, dst .swm): splits into the target. `progress(completedBytes)`.
-    public var splitWim: ((_ isoPath: String, _ dstRel: String, _ md5Line: (String, Data) -> Void,
+    public var splitWim: ((_ isoPath: String, _ dstRel: String, _ md5Line: ((String, Data) -> Void)?,
                            _ progress: @escaping (UInt64) -> Void) throws -> Void)?
     public init() {}
 }
@@ -191,6 +196,8 @@ public final class RufusISO {
     static let maxDirDepth = 256
     // md5sum handling (fd_md5sum, md5sum_data, md5sum_pos, md5sum_totalbytes, modified_files)
     public var md5sumOut: Data?
+    /// usb_debug: libcdio's messages during a scan, and the uuprintf() lines
+    public var usbDebug = false
     private var md5sumData: [UInt8]?
     private var md5sumPos = 0
     public var md5sumTotalBytes: UInt64 = 0
@@ -406,9 +413,11 @@ public final class RufusISO {
                         let base = nbBlocks
                         let total = totalBlocks + extraBlocks
                         do {
-                            try split(dirname + "/" + basename, dst, { name, sum in
+                            // WimProgressFunc() adds the parts to the md5sum.txt Rufus creates (vhd.c:254-267)
+                            let md5Line: ((String, Data) -> Void)? = self.md5sumOut == nil ? nil : { name, sum in
                                 self.md5sumOut?.append(Data((sum.map { String(format: "%02x", $0) }.joined() + "  ./" + name + "\n").utf8))
-                            }, { completed in
+                            }
+                            try split(dirname + "/" + basename, dst, md5Line, { completed in
                                 self.nbBlocks = base + completed / UInt64(isoBlockSize)
                                 self.progress(self.nbBlocks, total)
                             })
@@ -698,41 +707,48 @@ public final class RufusISO {
                     udf_dirent_free(d)
                     throw ISOTargetError("Invalid UDF file length for \(fullpath)")
                 }
-                let sink: ISOFileSink
+                var created: ISOFileSink?
                 do {
-                    if t.exists(san) { throw ISOTargetError("File exists") }
-                    sink = try t.createFile(san, size: UInt64(fileLength))
+                    if t.exists(san) {
+                        // Special cases where we allow overwrite (iso.c:732-739)
+                        guard Self.allowsOverwrite(fullpath) else { throw ISOTargetError("File exists") }
+                        try overwriteFile(t, san, fileLength)
+                    } else {
+                        created = try t.createFile(san, size: UInt64(fileLength))
+                    }
                 } catch {
                     log("  Unable to create file: \(error)")
                     if san == Self.autorunName && Self.skipsAutorun(error) { log(Self.stupidAntivirus); continue }
                     udf_dirent_free(d)
                     throw error
                 }
-                var hasher: MD5Context? = md5sumOut != nil ? MD5Context() : nil
-                var remaining = fileLength
-                while remaining > 0 {
-                    if isCancelled() { try? sink.close(); udf_dirent_free(d); throw ISOCancelled() }
-                    let nb = min(isoBufferSize / isoBlockSize, Int((remaining + Int64(isoBlockSize) - 1) / Int64(isoBlockSize)))
-                    let r = udf_read_block(d, buf.baseAddress, nb)
-                    // MacRufus deviation: Rufus loops forever when a (crafted) allocation descriptor yields no data
-                    if r < 0 || r == 0 {
-                        log("  Error reading UDF file \(fullpath)")
-                        try? sink.close(); udf_dirent_free(d)
-                        throw ISOTargetError("Error reading UDF file \(fullpath)")
+                if let sink = created {
+                    var hasher: MD5Context? = md5sumOut != nil ? MD5Context() : nil
+                    var remaining = fileLength
+                    while remaining > 0 {
+                        if isCancelled() { try? sink.close(); udf_dirent_free(d); throw ISOCancelled() }
+                        let nb = min(isoBufferSize / isoBlockSize, Int((remaining + Int64(isoBlockSize) - 1) / Int64(isoBlockSize)))
+                        let r = udf_read_block(d, buf.baseAddress, nb)
+                        // MacRufus deviation: Rufus loops forever when a (crafted) allocation descriptor yields no data
+                        if r < 0 || r == 0 {
+                            log("  Error reading UDF file \(fullpath)")
+                            try? sink.close(); udf_dirent_free(d)
+                            throw ISOTargetError("Error reading UDF file \(fullpath)")
+                        }
+                        let n = Int(min(remaining, Int64(r)))
+                        do { try writeData(sink, buf, n, &hasher) } catch {
+                            log("  Error writing file: \(error)"); try? sink.close(); udf_dirent_free(d); throw error
+                        }
+                        remaining -= Int64(n)
+                        nbBlocks += UInt64(nb)
+                        if nbBlocks - lastNbBlocks >= Self.progressThreshold {
+                            progress(nbBlocks, totalBlocks)
+                            lastNbBlocks = nbBlocks
+                        }
                     }
-                    let n = Int(min(remaining, Int64(r)))
-                    do { try writeData(sink, buf, n, &hasher) } catch {
-                        log("  Error writing file: \(error)"); try? sink.close(); udf_dirent_free(d); throw error
-                    }
-                    remaining -= Int64(n)
-                    nbBlocks += UInt64(nb)
-                    if nbBlocks - lastNbBlocks >= Self.progressThreshold {
-                        progress(nbBlocks, totalBlocks)
-                        lastNbBlocks = nbBlocks
-                    }
+                    if let h = hasher { appendMD5(h, rel) }
+                    try sink.close()
                 }
-                if let h = hasher { appendMD5(h, rel) }
-                try sink.close()
                 if opts.preserveTimestamps {
                     setTimes(san, udf_get_attribute_time(d), udf_get_access_time(d), udf_get_modification_time(d))
                 }
@@ -755,11 +771,38 @@ public final class RufusISO {
         return code == EACCES || code == EPERM || code == EBADF
     }
 
+    /// allow_overwrite_path[] (iso.c:127): the files a later entry of the same name may replace. An image that has
+    /// a real "[BOOT]" directory next to libcdio's virtual one lists its El-Torito boot image twice.
+    static let allowOverwritePath = ["/[boot]/0-boot-noemul.img"]
+    /// safe_stricmp(&psz_fullpath[2], allow_overwrite_path[j]) == 0
+    static func allowsOverwrite(_ fullpath: String) -> Bool { allowOverwritePath.contains { stricmp(fullpath, $0) } }
+
+    /// CreatePreallocatedFile(…, CREATE_ALWAYS, …, file_length) of an allowed overwrite: the existing file is
+    /// replaced by one of `size` bytes. NB: Rufus (0e4ef1b) then copies no data into it, as its copy loop is the
+    /// branch of a successful CREATE_NEW, so the file stays as preallocated: zeros. Reproduced as is.
+    private func overwriteFile(_ t: ISOExtractTarget, _ san: String, _ size: Int64) throws {
+        try t.remove(san)
+        let sink = try t.createFile(san, size: UInt64(size))
+        let zeros = [UInt8](repeating: 0, count: Int(min(size, 1 << 20)))
+        var remaining = size
+        do {
+            while remaining > 0 {
+                let n = Int(min(remaining, Int64(zeros.count)))
+                try zeros.withUnsafeBytes { try sink.write(UnsafeRawBufferPointer(rebasing: $0[0..<n])) }
+                remaining -= Int64(n)
+            }
+        } catch { try? sink.close(); throw error }
+        try sink.close()
+    }
+
     static let stupidAntivirus = "  NOTE: This is usually caused by a poorly designed security solution. " +
         "See https://bit.ly/40qDtyF.\r\n  This file will be skipped for now, but you should really " +
         "look into using a *SMARTER* antivirus solution."
 
-    /// iso_extract_files(): 0 on success, > 0 on error, < 0 to ignore the current directory
+    /// iso_extract_files(): 0 on success, > 0 on error, < 0 to ignore the current directory.
+    /// MacRufus deviation: a file that cannot be created or read always fails the extraction. Rufus returns its
+    /// `r`, which is still 0 when the failure comes right after a subdirectory, and then reports success with
+    /// the rest of that directory missing (iso.c:1105-1113).
     private func isoExtractFiles(_ iso: OpaquePointer, _ path: String) throws -> Int {
         let buf = UnsafeMutableRawBufferPointer.allocate(byteCount: isoBufferSize, alignment: 16)
         defer { buf.deallocate() }
@@ -888,21 +931,28 @@ public final class RufusISO {
                             log("  Ignoring Rock Ridge symbolic link to '\(link)'")
                         }
                     } else {
-                        log("Unexpected symlink length: \(fileLength)")
+                        if usbDebug { log("Unexpected symlink length: \(fileLength)") }      // uuprintf()
                         createFile = false
                     }
                 }
                 if createFile {
                     var sink: ISOFileSink?
+                    var overwritten = false
                     do {
-                        if t.exists(san) { throw ISOTargetError("File exists") }
-                        sink = try t.createFile(san, size: UInt64(fileLength))
+                        if t.exists(san) {
+                            // Special cases where we allow overwrite (iso.c:1027-1034)
+                            guard Self.allowsOverwrite(fullpath) else { throw ISOTargetError("File exists") }
+                            try overwriteFile(t, san, fileLength)
+                            overwritten = true
+                        } else {
+                            sink = try t.createFile(san, size: UInt64(fileLength))
+                        }
                     } catch {
                         let parent = (san as NSString).deletingLastPathComponent
                         // Only ERROR_PATH_NOT_FOUND is retried (iso.c:1002): a name Windows refuses is
                         // ERROR_INVALID_NAME, in whichever component it is
                         if !(error is InvalidWin32Name) && !parent.isEmpty && !t.exists(parent) {
-                            log("WARNING: Directory '\(parent)/' was improperly mastered on the source image!")
+                            log("WARNING: Directory '/\(parent)/' was improperly mastered on the source image!")
                             t.makeDirectories(parent)
                             sink = try? t.createFile(san, size: UInt64(fileLength))
                         }
@@ -951,6 +1001,9 @@ public final class RufusISO {
                             let tt = rufus_stat_mktime(st)
                             setTimes(san, tt, tt, tt)
                         }
+                    } else if overwritten && opts.preserveTimestamps {
+                        let tt = rufus_stat_mktime(st)
+                        setTimes(san, tt, tt, tt)
                     }
                 }
                 if props.isCfg || props.isConf { try fixConfig(san, path, basename, props) }
@@ -960,11 +1013,11 @@ public final class RufusISO {
     }
 
     /// set_iso_extension_mask()
-    private func setISOExtensionMask() {
+    private func setISOExtensionMask(scanning: Bool? = nil) {
         var m = ISOExtension.all
         if !enableRockRidge {
             m &= ~ISOExtension.rockRidge
-        } else if scanOnly {
+        } else if scanning ?? scanOnly {
             m &= ~ISOExtension.joliet
         } else if report.hasLongFilename || report.hasSymlinks == Self.SYMLINKS_RR {
             m &= ~ISOExtension.joliet
@@ -1019,7 +1072,7 @@ public final class RufusISO {
         rufus_cdio_set_log({ ctx, line in
             guard let ctx, let line else { return }
             let me = Unmanaged<RufusISO>.fromOpaque(ctx).takeUnretainedValue()
-            if !me.scanOnly { me.log(String(cString: line)) }
+            if me.usbDebug || !me.scanOnly { me.log(String(cString: line)) }
         }, logContext, Int32(CDIO_LOG_WARN.rawValue))
         defer {
             scanOnly = false
@@ -1049,8 +1102,18 @@ public final class RufusISO {
             if opts.validateMD5sum {
                 md5sumTotalBytes = 0
                 if report.hasMD5sum != 1 {
-                    md5sumOut = Data()
+                    // fopenU(path, "wb") before anything is extracted: md5sum.txt is the first file of the root,
+                    // and without it the extraction goes on (iso.c:1337-1341). Its content is written at the end,
+                    // into the same directory entry.
+                    do {
+                        try target!.writeFile(Self.md5sumName[0], Data())
+                        md5sumOut = Data()
+                    } catch {
+                        log("WARNING: Could not create '\(Self.md5sumName[0])'")
+                    }
                 } else {
+                    // iso.c:1343 comes before set_iso_extension_mask(): the mask is still the one of the scan
+                    setISOExtensionMask(scanning: true)
                     md5sumData = readFile("/" + Self.md5sumName[0]).map { [UInt8]($0) }
                     md5sumPos = 0
                 }
@@ -1070,9 +1133,11 @@ public final class RufusISO {
             if let root = udf_get_root(u, true, 0) {
                 tryISO = false
                 if scan {
+                    // udf_get_logical_volume_id(p_udf, img_report.label, sizeof(img_report.label)): read whole (a
+                    // dstring of 127 bytes is at most 189 bytes of UTF-8), then cut as strncpy() into the buffer does
                     var lbl = [CChar](repeating: 0, count: 192)
                     if udf_get_logical_volume_id(u, &lbl, 192) <= 0 { lbl[0] = 0 }
-                    report.label = String(cString: lbl)
+                    report.label = RufusParser.truncated(String(cString: lbl), size: RufusConst.labelBufferSize)
                     iso = iso9660_open(imageSource)
                 }
                 r = try udfExtractFiles(u, root, "")
@@ -1092,7 +1157,7 @@ public final class RufusISO {
             if scan {
                 var tmp: UnsafeMutablePointer<CChar>?
                 if iso9660_ifs_get_volume_id(i, &tmp), let t = tmp {
-                    report.label = RufusParser.truncated(String(cString: t), size: 192)
+                    report.label = RufusParser.truncated(String(cString: t), size: RufusConst.labelBufferSize)
                     free(t)
                 } else {
                     report.label = ""
@@ -1300,7 +1365,9 @@ public final class RufusISO {
         }
         if let out = md5sumOut {
             try t.writeFile(Self.md5sumName[0], out)
-            log("Created: \(display(Self.md5sumName[0])) (\(localized(UInt64(out.count))))")   // iso.c:1642
+            log("Created: \(display(Self.md5sumName[0])) (\(localized(UInt64(out.count))))")   // iso.c:1660
+            // Reset, so that a later extraction doesn't reuse the stale handle (iso.c:1662-1663)
+            md5sumOut = nil
         } else if md5sumData != nil {
             md5sumData = nil
         }
@@ -1324,7 +1391,7 @@ public final class RufusISO {
             let me = Unmanaged<RufusISO>.fromOpaque(ctx!).takeUnretainedValue()
             return me.target!.exists(RufusISO.windowsPath(String(cString: rel!))) ? 1 : 0
         }
-        cb.write_file = { ctx, rel, data, size, _ in
+        cb.write_file = { ctx, rel, data, size, attributes in
             let me = Unmanaged<RufusISO>.fromOpaque(ctx!).takeUnretainedValue()
             let r = RufusISO.windowsPath(String(cString: rel!))
             me.log("Extracting: \(me.display(r)) (from '\(me.report.efiImgPath)', \(me.localized(UInt64(size))))")   // iso.c:2054
@@ -1338,6 +1405,10 @@ public final class RufusISO {
             var props = Props()
             props.isConf = name.utf8.count > 4 && RufusISO.hasSuffixNoCase(name, ".conf")
             if props.isConf { try? me.fixConfig(r, nil, nil, props) }
+            // CreatePreallocatedFile(…, diritem.attributes, …) (iso.c:2075). MacRufus deviation: set once the file
+            // is complete, so a read-only .conf is still fixed up (Rufus cannot rewrite one).
+            let attr = UInt8(truncatingIfNeeded: attributes) & 0x07
+            if attr != 0 { me.target!.setAttributes(r, attr) }
             return 0
         }
         _ = rufus_dump_fat_dir(iso, report.efiImgPath, &cb)

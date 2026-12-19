@@ -24,7 +24,9 @@ extension AppController {
         j.saveImagePath = u.path
         j.saveImageType = .opticalISO
         j.ownerUID = getuid(); j.ownerGID = getgid()
-        slots = ProgressSlots(ProgressInit())
+        var pi = ProgressInit()
+        pi.onlyFormat = true      // InitProgress(TRUE) (iso.c:2263)
+        slots = ProgressSlots(pi)
         uprintf("")
         uprintf("Save to ISO operation started")
         run(j, kind: .save)

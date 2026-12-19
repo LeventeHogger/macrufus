@@ -76,6 +76,11 @@ public enum RufusConst {
     public static let minExtSize: UInt64 = 256 * MBy
     public static let maxISOToESPSize: UInt64 = 1 * GBy
     public static let noLabel = "NO_LABEL"
+    /// MAX_LABEL_SIZE (rufus.h:92): the longest label of any file system, in UTF-16 units
+    public static let maxLabelSize = 32
+    /// UTF16_TO_UTF8_SIZE(MAX_LABEL_SIZE) (rufus.h:160): the size of Rufus' UTF-8 label buffers (img_report.label,
+    /// img_report.usb_label and FormatThread()'s label)
+    public static let labelBufferSize = maxLabelSize * 3 + 1
     public static let fsUnknown = -1
     public static let imopWinToGoBit = 0x01, imopPersistenceBit = 0x02
     public static let flashType = ["SLC", "MLC", "TLC"]
@@ -120,6 +125,8 @@ public struct RufusUI: Sendable {
     public var allowDualUEFIBIOS = false
     public var forceLargeFAT32 = false
     public var validateMD5sum = false           // SETTING_ENABLE_RUNTIME_VALIDATION
+    /// uprintf() lines of the rules, for the owner of the log to print and empty
+    public var pendingLog: [String] = []
     public var opInProgress = false
     public var userChangedLabel = false
     public var imageOptions = RufusConst.imopWinToGoBit   // "We always launch with the image options displaying"
@@ -369,6 +376,8 @@ public struct RufusUI: Sendable {
             if !imgPresent || !img.hasNtfslessGrub { allowedFilesystem[ntfs] = true }
             if imgPresent && !isFAT32Compat {
                 if allowedFilesystem[ntfs] { break }
+                // Else, print a warning
+                pendingLog.append("WARNING: FAT32 has been forcefully enabled, but this image may not work with FAT32.")
             }
             if !img.hasWindows || targetType != TargetType.bios.rawValue || allowDualUEFIBIOS {
                 if !img.hasWinToGo || imageOptionCombo.curData != ImageOption.winToGo.rawValue {
@@ -861,6 +870,7 @@ public struct RufusUI: Sendable {
             drive = d
             setPartitionSchemeAndTargetSystem(onlyTarget: false)
             if !setFileSystemAndClusterSize(selectedFS == RufusConst.fsUnknown ? d.fsName : nil) {
+                pendingLog.append("No file system is selectable for this drive")
                 setProposedLabel(-1, proposedLabel: "")
                 return false
             }

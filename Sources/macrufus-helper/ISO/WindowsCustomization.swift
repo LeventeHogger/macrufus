@@ -281,6 +281,12 @@ struct WindowsCustomization {
             } else {
                 // No windowsPE section: \sources\$OEM$\$$\Panther\unattend.xml gets copied to %WINDIR%\Panther
                 let dir = "sources/$OEM$/$$/Panther"
+                // SHCreateDirectoryExA() returns ERROR_ALREADY_EXISTS for a directory that is there, and Rufus
+                // then gives up (wue.c:1345-1350)
+                guard !t.exists(dir) else {
+                    log("Error: Could not create directory '\(root)/\(dir)': \(Localization.windowsErrorString(183))")
+                    return false
+                }
                 volume.makeDirectories(dir)
                 guard t.exists(dir) else {
                     log("Error: Could not create directory '\(root)/\(dir)'")

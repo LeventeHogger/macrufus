@@ -41,9 +41,12 @@ It has the same options and dialogs as Rufus, makes the same drives, and is avai
 
 1. Download a disk image from the [latest release](https://github.com/LeventeHogger/macrufus/releases/latest).
    Choose one build:
-   - **universal**: runs on any Mac.
-   - **arm64**: smaller, for Apple silicon only.
-   - **x64**: smaller, for Intel only.
+
+   | Build | File | Runs on |
+   |---|---|---|
+   | universal | `MacRufus-<version>.dmg` | any Mac |
+   | arm64 | `MacRufus-<version>_arm64.dmg` | Apple silicon only (smaller) |
+   | x64 | `MacRufus-<version>_x64.dmg` | Intel only (smaller) |
 
    The release page lists the SHA-256 digest of each file.
 2. Open the disk image and drag **MacRufus** to **Applications**.
@@ -54,15 +57,25 @@ It has the same options and dialogs as Rufus, makes the same drives, and is avai
    xattr -dr com.apple.quarantine /Applications/MacRufus.app
    ```
 
-Writing to a drive asks for an administrator password. A helper then runs as root for that one operation. Nothing
-is installed, and nothing keeps running afterwards.
+## How it works
 
-MacRufus updates itself from the releases of this repository. Every update is verified with a signature.
+- **Same behaviour as Rufus.** MacRufus follows Rufus 4.16 step by step, with the fixes Rufus made after that
+  release. [Differences from Rufus on Windows](docs/DIFFERENCES.md) lists every place where it differs, and why.
+- **Administrator password per operation.** Writing to a drive asks for an administrator password. A helper then
+  runs as root for that one operation. Nothing is installed, and nothing keeps running afterwards.
+- **Protected disks.** The disk that holds macOS and the disk MacRufus runs from are never listed.
+- **Signed updates.** MacRufus updates itself from the releases of this repository, and keeps the build you
+  installed. Every update is verified with a signature.
 
-**Versions.** A version names the Rufus release it is based on: MacRufus 4.16-2 is the second MacRufus release
-based on Rufus 4.16. The number after the dash starts again at 1 with each new Rufus release. MacRufus 1.0.0 was
-the first release, based on Rufus 4.16.
-[Using MacRufus](docs/USAGE.md) explains the administrator prompt, permissions and updates.
+[Using MacRufus](docs/USAGE.md) explains the administrator prompt, permissions, updates, shortcuts and the command
+line.
+
+## Versions
+
+A version names the Rufus release it is based on, then the MacRufus release of that port: MacRufus 4.16-2 is the
+second MacRufus release based on Rufus 4.16. The number after the dash starts again at 1 with each new Rufus
+release. The first release, also based on Rufus 4.16, was numbered 1.0.0. The [changelog](CHANGELOG.md) lists what
+changed in each release.
 
 ## Building
 
@@ -70,7 +83,7 @@ Building requires Xcode 16 or later (Swift 6). All libraries are included in the
 downloads nothing.
 
 ```sh
-swift build && swift test
+swift build && swift test     # debug build and unit tests
 scripts/build-app.sh          # build/MacRufus.app
 scripts/make-dmg.sh --all     # the three disk images
 ```
@@ -79,21 +92,20 @@ Never test on a real drive. [Testing MacRufus](docs/TESTING.md) explains how to 
 
 ## Documentation
 
-For users:
+| For users | |
+|---|---|
+| [Using MacRufus](docs/USAGE.md) | The administrator prompt, permissions, downloads, updates, shortcuts and the command line |
+| [Differences from Rufus on Windows](docs/DIFFERENCES.md) | What MacRufus does differently, and why |
+| [Changelog](CHANGELOG.md) | What changed in each release |
+| [Security policy](SECURITY.md) | How to report a vulnerability, and how updates are verified |
 
-- [Using MacRufus](docs/USAGE.md): the administrator prompt, permissions, downloads, updates, shortcuts and the
-  command line.
-- [Differences from Rufus on Windows](docs/DIFFERENCES.md): what MacRufus does differently, and why.
-- [Changelog](CHANGELOG.md): what changed in each release.
-- [Security policy](SECURITY.md): how to report a vulnerability, and how updates are verified.
-
-For contributors:
-
-- [Architecture](docs/ARCHITECTURE.md): how the code fits together.
-- [Testing](docs/TESTING.md): how to test on disk images and boot the result in QEMU.
-- [Following Rufus releases](docs/UPSTREAM.md): how a new Rufus release is ported.
-- [Releasing](docs/RELEASE.md): how a MacRufus release is built and published.
-- [Third-party notices](THIRD_PARTY_NOTICES.md): the bundled components and their licenses.
+| For contributors | |
+|---|---|
+| [Architecture](docs/ARCHITECTURE.md) | How the code fits together |
+| [Testing](docs/TESTING.md) | How to test on disk images and boot the result in QEMU |
+| [Following Rufus releases](docs/UPSTREAM.md) | How a new Rufus release and its later fixes are ported |
+| [Releasing](docs/RELEASE.md) | How a MacRufus release is built and published |
+| [Third-party notices](THIRD_PARTY_NOTICES.md) | The bundled components and their licenses |
 
 ## Credits and license
 

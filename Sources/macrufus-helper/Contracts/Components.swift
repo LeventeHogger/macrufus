@@ -16,6 +16,8 @@ final class FormatContext {
     var mountPoint: String?
     /// The writer for the main partition's file system (see VolumeWriter.swift).
     var volume: VolumeWriter?
+    /// ErrorStatus set by a step that carries on all the same ("Try to continue... but report a failure")
+    var errorStatus: UInt32?
 
     init(job: FormatJob, report: ImgReport, e: RufusEmitter, disk: String) {
         self.job = job; self.report = report; self.e = e; self.disk = disk

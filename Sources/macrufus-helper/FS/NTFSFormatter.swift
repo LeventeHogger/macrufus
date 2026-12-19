@@ -392,7 +392,7 @@ struct NTFSFixup {
 
     @discardableResult
     func run(device: String, mountCheck: Bool = true) -> Bool {
-        e.info("MSG_223")
+        e.infoDebug("MSG_223")
         guard TargetIdentity.stillTarget(device) else { return false }
         var res = mr_ntfs_check_result()
         final class Box { let e: RufusEmitter; var last = -1; init(_ e: RufusEmitter) { self.e = e } }

@@ -34,13 +34,13 @@ public enum OpticalDisc {
             return nil
         }
         defer { IOObjectRelease(it) }
-        var found: Media?
         while case let dev = IOIteratorNext(it), dev != 0 {
             defer { IOObjectRelease(dev) }
             log("Found '\(friendlyName(dev))' optical device")
-            if found == nil { found = media(under: dev) }
+            // The first drive with media ends the search (dev.c:540-547)
+            if let m = media(under: dev) { return m }
         }
-        return found
+        return nil
     }
 
     static func friendlyName(_ dev: io_object_t) -> String {

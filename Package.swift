@@ -7,7 +7,7 @@ let package = Package(
     targets: [
         .target(
             name: "RufusCore",
-            dependencies: ["CBled", "CCdio", "CWimlib"],
+            dependencies: ["CBled", "CCdio", "CWimlib", "CMsSys"],
             // Its public API is only used inside this package's executables, which link it statically: without this,
             // every public symbol is kept, and each executable carries all of RufusCore (the GUI the FormatEx and FFU
             // writers, the helper the UI rules)

@@ -17,7 +17,7 @@ extension RufusBoot {
         let useV5 = BootRecords.syslinuxUsesV5(job, report: r)
         let fsType = job.fileSystem
 
-        e.info("MSG_234", [job.bootType == .image ? r.slVersionStr : EmbeddedBootVersions.syslinuxStr[useV5 ? 1 : 0]])
+        e.infoDebug("MSG_234", [job.bootType == .image ? r.slVersionStr : EmbeddedBootVersions.syslinuxStr[useV5 ? 1 : 0]])
 
         // 4K sector size workaround
         let ss = UInt32(ctx.sectorSize)
@@ -165,8 +165,13 @@ extension RufusBoot {
             if !f.downloadedExists(rel) {
                 e.log("Caution: No 'ldlinux.c32' was provided. The target will be missing a required Syslinux file!")
             } else if let d = f.downloaded(rel) {
-                try withVolume(ctx) { v in try writeFile(v, "ldlinux.c32", d) }
-                e.log("Created 'ldlinux.c32' (from '\(f.downloadedPath(rel))') \(RufusHashDB.mark(d))")
+                // A failed copy is only logged (syslinux.c:331-336)
+                do {
+                    try withVolume(ctx) { v in try writeFile(v, "ldlinux.c32", d) }
+                    e.log("Created 'ldlinux.c32' (from '\(f.downloadedPath(rel))') \(RufusHashDB.mark(d))")
+                } catch {
+                    e.log("Failed to create 'ldlinux.c32': \(error)")
+                }
             } else {
                 e.log("Failed to create 'ldlinux.c32'")
             }

@@ -1,19 +1,30 @@
 # Using MacRufus
 
-This page explains what is specific to running MacRufus on a Mac: the administrator prompt, permissions, which
-drives are listed, downloads, updates, shortcuts and the command line. The options in the main window work as in
-Rufus. For the places where MacRufus behaves differently from Rufus, see
+MacRufus works like Rufus: the options in the main window, the dialogs and the messages are the same. This page
+covers what is specific to a Mac. For the places where MacRufus behaves differently from Rufus, see
 [Differences from Rufus on Windows](DIFFERENCES.md).
 
-- [The administrator prompt](#the-administrator-prompt)
-- [Permissions](#permissions)
-- [Which drives are listed](#which-drives-are-listed)
-- [Downloads](#downloads)
-- [Updates](#updates)
-- [Keyboard shortcuts](#keyboard-shortcuts)
-- [Command line](#command-line)
-- [Portable mode](#portable-mode)
-- [Intel Macs](#intel-macs)
+| Section | What it covers |
+|---|---|
+| [Quick start](#quick-start) | Making a bootable drive |
+| [The administrator prompt](#the-administrator-prompt) | Why macOS asks for a password, and what runs as root |
+| [Permissions](#permissions) | The macOS privacy switch for removable drives |
+| [Which drives are listed](#which-drives-are-listed) | Protected disks and disk images |
+| [Downloads](#downloads) | The files MacRufus fetches, and where it keeps them |
+| [Updates](#updates) | How MacRufus updates itself |
+| [Keyboard shortcuts](#keyboard-shortcuts) | Rufus' hidden shortcuts with the Mac keys |
+| [Command line](#command-line) | The options MacRufus accepts |
+| [Portable mode](#portable-mode) | Settings in a `rufus.ini` next to the app |
+| [Intel Macs](#intel-macs) | How the Intel build is tested |
+
+## Quick start
+
+1. Plug in the USB drive. MacRufus selects it under **Device**.
+2. Click **SELECT** and choose an image, or drop the image on the window.
+3. Leave the options as MacRufus sets them for the image, or change them as you would in Rufus.
+4. Click **START** and confirm the warning: everything on the drive is erased.
+5. Enter an administrator password when macOS asks.
+6. Wait for **READY**. The log (Control+L) shows every step.
 
 ## The administrator prompt
 
@@ -96,10 +107,70 @@ Rufus' hidden shortcuts work with the Mac keys:
 | Rufus on Windows | MacRufus |
 |---|---|
 | Alt + key | Option + key |
+| Ctrl + key | Control + key |
 | Ctrl + Alt + key | Control + Option + key |
 
-MacRufus adds one shortcut: **Control+Option+V** turns read-back verification of DD image writes on or off. It is
-on by default.
+A shortcut that turns a mode on or off shows the new state in the status bar. The Option and Control+Option
+shortcuts do nothing while an operation runs.
+
+### Window and log
+
+| Shortcut | Effect |
+|---|---|
+| Control+L | Show or hide the log |
+| Control+P | Keep the log from one session to the next ("Persistent log") |
+| Control+Option+D | Switch between the dark and the light appearance, and restart |
+
+### Drives
+
+| Shortcut | Effect |
+|---|---|
+| Option+F | List USB hard drives (the **List USB Hard Drives** option) |
+| Control+Option+F | Also list external non-USB drives. See [Differences](DIFFERENCES.md#listing-non-usb-drives-controloptionf) |
+| Option+G | List attached disk images ("VHD detection") |
+| Option+W | "VMWare disk detection" |
+| Option+S | "Size checks" |
+| Option+U | "Use PROPER size units" |
+| Option+. | "USB debug": more detail in the log |
+| Option+, | "Exclusive USB drive locking" |
+| Option+C | Reset the USB port. Not available on macOS |
+
+### Images and formatting
+
+| Shortcut | Effect |
+|---|---|
+| Option+I | "ISO Support" |
+| Option+J | "Joliet support" |
+| Option+K | "Rock Ridge support" |
+| Option+M | "Ignore Boot Marker" |
+| Option+E | "Dual UEFI/BIOS mode" for Windows images |
+| Option+L | "Force large FAT32 formatting" |
+| Option+N | "NTFS compression" |
+| Option+Q | "File Indexing" |
+| Option+T | "Preserve timestamps" |
+| Option+A | "Use Rufus MBR" |
+| Option+B | "Fake drive detection" during the bad blocks check |
+| Option+H | "Extra hashes (SHA512)" |
+| Option+V | VDS: other log lines and progress steps, and ReFS for fixed drives |
+| Control+Option+E | "Expert Mode" |
+| Control+Option+V | Read-back verification of DD image writes. On by default. MacRufus only |
+
+### Operations
+
+| Shortcut | Effect |
+|---|---|
+| Option+Z | Zero the drive |
+| Control+Option+Z | Zero the drive, skipping the blocks that are already zero ("fast zeroing") |
+| Option+P | Switch an EFI system partition to a data partition, and back |
+| Option+O | Save an optical disc as an ISO image |
+
+### Maintenance
+
+| Shortcut | Effect |
+|---|---|
+| Option+D | Delete the folder of downloaded files |
+| Option+R | Delete the stored settings |
+| Option+Y | "Force update": treat the release on the server as newer |
 
 ## Command line
 

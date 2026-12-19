@@ -12,6 +12,8 @@ struct NativeFormatter {
     var enableFileIndexing = false
     /// use_vds (Alt-V)
     var useVDS = false
+    /// ReadSetting32(SETTING_USE_UDF_VERSION): usFsVersion of IVdsVolumeMF3::FormatEx2() for UDF (0x0250 = 2.50)
+    var udfVersion = 0
     /// FormatEx()'s MediaType is FixedMedia (NTFS: the boot sector and the root's security descriptor)
     var fixedMedia = false
 
@@ -93,6 +95,13 @@ struct NativeFormatter {
     /// retries, and any failure is "Could not format drive" and ERROR_GEN_FAILURE
     private func formatVDS(device: String, offset: UInt64, size: UInt64, sectorSize: UInt64, fs: FileSystemType,
                            clusterSize: UInt32, label: String, flags: FormatFlags) throws {
+        // format.c:518-519: usFsVersion = ReadSetting32(SETTING_USE_UDF_VERSION) for UDF.
+        // MacRufus deviation: the UDF writer makes the revision FormatEx() makes by default (2.01) and no other,
+        // so another revision is not honoured; the log says so.
+        if fs == .udf && udfVersion != 0 && udfVersion != 0x0201 {
+            e.log(String(format: "Notice: UDF revision %x.%02x is not available in MacRufus, using revision 2.01",
+                         (udfVersion >> 8) & 0xff, udfVersion & 0xff))
+        }
         var cluster = clusterSize
         if cluster < 0x200 {
             cluster = 0

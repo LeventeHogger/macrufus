@@ -1,29 +1,68 @@
 # Testing MacRufus
 
-This page describes how to test MacRufus without touching a real drive. It covers the unit tests, running the
-helper on disk images, the debug commands and hooks, how volumes were compared with Windows, and booting the result
-in QEMU.
+This page is for contributors. It describes how to test MacRufus without touching a real drive.
 
 MacRufus writes raw disks as root. Most of its testing therefore happens on **sparse disk images** that you attach
 yourself. The results are booted in **QEMU**.
 
+The page starts with the safety rules, which apply to everything after them. It then covers the unit tests,
+running the helper on a disk image, the debug commands and hooks of the helper and of the GUI, the update check,
+booting the result in QEMU, and the boot matrix. The last section records how the volumes that MacRufus writes
+were compared with Windows.
+
 - [Safety rules](#safety-rules)
 - [Unit tests](#unit-tests)
+  - [Tests that need extra inputs](#tests-that-need-extra-inputs)
 - [Sparse disk images](#sparse-disk-images)
 - [Running the helper on an image](#running-the-helper-on-an-image)
+  - [Output and cancellation](#output-and-cancellation)
+  - [Other kinds of jobs](#other-kinds-of-jobs)
+  - [Checking the result](#checking-the-result)
+  - [Release builds and Rosetta](#release-builds-and-rosetta)
+  - [Windows To Go](#windows-to-go)
 - [Helper debug commands](#helper-debug-commands)
-- [Comparing volumes with Windows](#comparing-volumes-with-windows)
+  - [Helper debug variables](#helper-debug-variables)
 - [Recovery after a killed helper](#recovery-after-a-killed-helper)
 - [GUI debug hooks](#gui-debug-hooks)
+  - [State and selection](#state-and-selection)
+  - [Prompts and timing](#prompts-and-timing)
+  - [Updates and downloads](#updates-and-downloads)
+  - [Drop-downs, keys and appearance](#drop-downs-keys-and-appearance)
+  - [Checking the keyboard](#checking-the-keyboard)
+  - [An unattended run](#an-unattended-run)
+  - [Settings in test runs](#settings-in-test-runs)
+  - [Compared with Rufus in Windows 11](#compared-with-rufus-in-windows-11)
 - [Update check](#update-check)
+  - [Self-update end to end](#self-update-end-to-end)
+  - [Fido](#fido)
 - [Booting the result in QEMU](#booting-the-result-in-qemu)
 - [Boot matrix](#boot-matrix)
+  - [Settings for specific images](#settings-for-specific-images)
+  - [Results of the last full run](#results-of-the-last-full-run)
+- [Comparing volumes with Windows](#comparing-volumes-with-windows)
+  - [Volume traces](#volume-traces)
+  - [FAT, exFAT and UDF writers](#fat-exfat-and-udf-writers)
+  - [NTFS writer](#ntfs-writer)
+  - [FormatEx volumes](#formatex-volumes)
+  - [The NTFS 3.1 upgrade](#the-ntfs-31-upgrade)
+  - [The NTFS journal](#the-ntfs-journal)
+  - [4K-native drives](#4k-native-drives)
+  - [FFU images](#ffu-images)
 
 ## Safety rules
 
-- Never point any of the tools on this page at a real disk.
-- Never run them with `sudo`. Your own user cannot open a real internal or USB disk, and this is the safety net.
-- Always check the `diskN` that `diskutil image attach` printed before you run anything.
+These rules apply to every tool on this page.
+
+1. **Never write to a real disk.** Never point any of the tools on this page at one.
+2. **Never run the helper, or any other tool on this page, as root.** Do not use `sudo`. Your own user cannot open
+   a real internal or USB disk, and this is the safety net.
+3. **Use only sparse disk images that you attach yourself.** See [Sparse disk images](#sparse-disk-images).
+4. **Check that `diskN` is a disk image before every run.** It must be the `diskN` that `diskutil image attach`
+   printed, and `diskutil info diskN` must show `Protocol: Disk Image` and `Virtual: Yes`.
+5. **Pass `allowVirtual`.** `"allowVirtual": true` in the job admits a disk image as the target, and lets the
+   helper write it without root. For the debug app, `MACRUFUS_ALLOW_VIRTUAL=1` runs the helper on a disk image
+   target without the administrator prompt.
+6. **Eject and delete the image afterwards.**
 
 ## Unit tests
 
@@ -37,7 +76,7 @@ localization and the Windows font metrics.
 
 ### Tests that need extra inputs
 
-Some tests need extra inputs. Without them, they are skipped.
+The tests below need extra inputs. Without them, they are skipped.
 
 | Tests | Needs |
 |---|---|
@@ -145,20 +184,21 @@ This runs the production entry point without the GUI. It is the same `FormatThre
   | 6 | ext2 |
   | 7 | ext3 |
 
-**ESP toggle (Alt-P).** `"espToggle": ["", …]`, with the eight `ToggleEsp01`…`ToggleEsp08` values, runs Alt-P
-only.
+**ESP toggle (Option+P, Rufus' Alt-P).** `"espToggle": ["", …]`, with the eight `ToggleEsp01`…`ToggleEsp08`
+values, runs Option+P only.
 
 - Test it on a 3 GB sparse image partitioned with `diskutil partitionDisk diskN GPT MS-DOS DATA 100%`. At this
   size, the image gets an EFI partition.
 - The helper prints the settings it wants written as `setting` lines.
 
-**Disc image copy (Alt-O).** `"saveImagePath": "<file>.iso", "saveImageType": "opticalISO"` runs Alt-O's raw copy.
-Attach an ISO with `diskutil image attach --noMount` to stand in for a disc. Then compare the result with the ISO
-using `cmp`.
+**Disc image copy (Option+O, Rufus' Alt-O).** `"saveImagePath": "<file>.iso", "saveImageType": "opticalISO"` runs
+the raw copy of Option+O. Attach an ISO with `diskutil image attach --noMount` to stand in for a disc. Then
+compare the result with the ISO using `cmp`.
 
 ### Checking the result
 
-- Inspect the drive with `diskutil list diskN`, `fsck_msdos -n /dev/rdiskNs1`, `fsck_exfat -n …`, or by mounting it.
+- Inspect the drive with `diskutil list diskN`, `fsck_msdos -n /dev/rdiskNs1`, `fsck_exfat -n …`, or by mounting
+  it.
 - Then boot it in QEMU. See [Booting the result in QEMU](#booting-the-result-in-qemu).
 
 On a FAT32 volume without a label, `fsck_msdos` warns "Free space in FSInfo block is unset". This is expected:
@@ -217,11 +257,11 @@ Debug builds of `macrufus-helper` accept extra commands. They are implemented in
 | `--fullflow <jobdir> <diskN> <job.json>` | Run the production FormatThread, after the BootCheck downloads into `job.downloadDir`. |
 | `--bootflow <jobdir> <diskN> <spec.json> [dir]` | Run FormatThread with a hand-written job. `dir` stands in for the ISO contents. |
 | `--bootcheck <spec.json>` | Run the BootCheck downloads only (network). |
-| `--fsformat …` | Partition and format one file system, and read the label back. Optionally copy a directory and set NTFS compression (Alt-N). |
+| `--fsformat …` | Partition and format one file system, and read the label back. Optionally copy a directory and set NTFS compression (Option+N, Rufus' Alt-N). |
 | `--fsformatnode <jobdir> </dev/rdiskN> <fs> <clusterSize> <label> <hiddenSectors> [largeFAT32]` | Run FormatPartition() on a whole node with its sector size. For 4K-native drives, use `MACRUFUS_DEBUG_SECTOR_SIZE=4096`. |
 | `--fswrite` / `--fsverify` | Write a deterministic file tree through a file system writer, then verify it. |
 | `--fscopytree`, `--fscat`, `--ntfsreadlink`, `--ntfsfixup` | File system writer utilities. |
-| `--ntfscompact <jobdir> </dev/rdiskNsM> <+\|path>...` | `+` enables volume compression (Alt-N). A path runs `compact /u` on that file. |
+| `--ntfscompact <jobdir> </dev/rdiskNsM> <+\|path>...` | `+` enables volume compression (Option+N). A path runs `compact /u` on that file. |
 | `--mkntfs <jobdir> </dev/rdiskNsM> <offset>` | Run the mkntfs fallback (NTFS 3.1) on any sector size. libntfs-3g compresses files on NTFS 3.x only. |
 | `--wimcompare <wim> <index> </dev/rdiskNsM> [path...]` | Compare an applied Windows To Go volume with its WIM image (metadata only). |
 | `--ntfsformatex`, `--udfformatex` | Write the NTFS or UDF volume that FormatEx writes, with the clock readings of a Windows-made volume. NTFS is upgraded to 3.1 unless `[upgrade 0]` is given. |
@@ -252,6 +292,385 @@ These environment variables work in debug builds only.
 | `MACRUFUS_NTFS_TRACE=1` | Send every libntfs-3g message to the log. |
 | `MACRUFUS_FFU_COMPRESS=none` | Make `--saveimage … ffu` write an uncompressed FFU (FullFlash 2.0, like `dism /Capture-Ffu /Compress:None`) instead of the compressed default. |
 
+## Recovery after a killed helper
+
+On SIGTERM, SIGINT and SIGHUP, the helper unmounts the target and restores the UDF descriptors it changed.
+
+After a SIGKILL or a crash, the next helper started on the same target cleans up. This applies to the production
+entry point and to `--fsformat`, `--fswrite`, `--fsverify`, `--fscopytree` and `--fscat`. The helper:
+
+- unmounts what was left mounted on a `macrufus-*` mount point,
+- restores UDF volumes that are still claimed for writing,
+- removes the private directories (`/private/tmp/macrufus-helper.<pid>.XXXXXX`) of helpers that no longer run,
+  with the temporary files in them, after unmounting what is still mounted inside.
+
+It leaves a directory alone if it still holds a mount, is not 0700, or is owned by another user. All of this is
+logged.
+
+To test it:
+
+1. Start a `--pipe` job with an archive (`--makejob … --zip`).
+2. While the helper logs `Extracting:` lines of the archive, stop it with `kill -9`.
+3. Run a job on the same target again.
+
+## GUI debug hooks
+
+Debug builds of the app read the environment variables below (`Sources/MacRufus/Debug/DebugState.swift`).
+
+### State and selection
+
+| Variable | Effect |
+|---|---|
+| `MACRUFUS_ALLOW_VIRTUAL=1` | Run the helper on a disk image target without the administrator prompt. Disk images are listed in every build, as Rufus lists VHDs. |
+| `MACRUFUS_DEBUG_STATE=<state>` | Open in a given state or dialog. See the list below. |
+| `MACRUFUS_DEBUG_IMAGE=<path>` | The image to scan first, for the states that need one. |
+| `MACRUFUS_DEBUG_LANG=<code>` | With `image`: pick that language in the language menu once the image is scanned, to see what a language change keeps. |
+| `MACRUFUS_DEBUG_DEVICE=diskN` | The device to select. |
+| `MACRUFUS_DEBUG_ONLY_DEVICE=diskN` | List only that attached disk image: no real drive and no other image. For GUI tests that post keys. |
+| `MACRUFUS_DEBUG_BOOT`, `MACRUFUS_DEBUG_FS`, `MACRUFUS_DEBUG_NONBOOTABLE=1` | For `start`: the boot selection or file system entry (by prefix), or non-bootable. The log's `[debug] start with:` line shows what was selected. A file system the image does not allow is not picked. |
+| `MACRUFUS_DEBUG_PARTITION`, `MACRUFUS_DEBUG_IMAGEOPTION` | For `start`: the partition scheme (`MBR`, `GPT`) or image option (`Windows To Go`) entry, by prefix. |
+| `MACRUFUS_DEBUG_PERSIST_UNITS`, `MACRUFUS_DEBUG_PERSIST` | The persistence units index and the slider position. |
+| `MACRUFUS_DEBUG_DUAL=1` | For `start`: Option+E (Rufus' Alt-E): dual UEFI/BIOS Windows media, FAT32 with a split `install.wim`. |
+| `MACRUFUS_DEBUG_FAILJOB=1` | Send the helper a target it cannot open, to test the error path. |
+
+A state is applied by the first window only, not again after a relaunch.
+
+The values of `MACRUFUS_DEBUG_STATE`:
+
+- **Main window:** `image`, `advanced`, `running`, `done`, `error`, `cancelled`, `start`, `cancelprompt`, `list`,
+  `notify`.
+- **Dialogs:** `wue`, `about`, `license`, `policy`, `firstrun`, `log`, `lang`, `hash`, `isohybrid`, `badblocks`.
+- **`checknow`:** Check Now of the update policy.
+- **`fido`:** the ISO download dialog.
+- **`select`:** the SELECT open panel. **`selectmenu`:** the SELECT split button menu.
+- **`editmenu`:** the edit context menu of the log, with a word selected. With `MACRUFUS_DEBUG_EDITMENU=label`,
+  the menu of the label edit instead.
+- **`tooltip`:** a control's tooltip. See `MACRUFUS_DEBUG_TOOLTIP`.
+
+### Prompts and timing
+
+| Variable | Effect |
+|---|---|
+| `MACRUFUS_DEBUG_AUTOCONFIRM=1` | Answer every prompt with its positive button, and echo the log to stdout. |
+| `MACRUFUS_DEBUG_KEEPCLOSE=1` | With AUTOCONFIRM: leave the completion notification open. |
+| `MACRUFUS_DEBUG_CHOICE=<n\|last>` | With AUTOCONFIRM: the choice a selection prompt gets instead of the first (1-based). For example, `last` selects DD in the ISOHybrid prompt. |
+| `MACRUFUS_DEBUG_WUE=<flags>` | With AUTOCONFIRM: answer the Windows User Experience dialog with these `UNATTEND_*` bits (decimal or `0x` hex) instead of its preselected options. |
+| `MACRUFUS_DEBUG_USERNAME=<name>` | Replace the prefilled account name in the Windows User Experience dialog. Also works without AUTOCONFIRM, for screenshots. |
+| `MACRUFUS_DEBUG_CANCELAFTER=<s>` | For `start`, `running` and `fido`: press CANCEL after that many seconds. The prompt stays up unless AUTOCONFIRM answers it. For `image`: that many seconds after the scan of `MACRUFUS_DEBUG_IMAGE` starts, log whether a quit request is refused, then press CLOSE, which cancels the scan. In the new version dialog, with AUTOCONFIRM: press Abort that many seconds into the download. |
+| `MACRUFUS_DEBUG_DONEAFTER=<s>[,error\|cancelled]` | For `running`: the operation completes after that many seconds, also while a prompt is up. |
+| `MACRUFUS_DEBUG_STDOUT=1` | Echo the log to stdout. AUTOCONFIRM does this too. |
+
+### Updates and downloads
+
+| Variable | Effect |
+|---|---|
+| `MACRUFUS_DEBUG_UPDATE_URL=<url>/` | The server of the version files and `Fido.ver`, instead of `RufusUpdateCheck.serverURL`. |
+| `MACRUFUS_DEBUG_DBX_URL=<url>/` | Replaces `https://api.github.com/` in the DBX update check, for both the commits query and the download. |
+| `MACRUFUS_DEBUG_SAVEDIR=<dir>` | Save the update and ISO downloads there, without the save panel. |
+| `MACRUFUS_DEBUG_UPDATE_KEY=<hex>` | Replace the update signing key with the modulus of a test key, for version files and DMGs signed with a throwaway key. Get the modulus with `openssl rsa -pubin -noout -modulus`, with or without the `Modulus=` prefix. |
+| `MACRUFUS_DEBUG_UPDATE_STEP=<s>` | With AUTOCONFIRM: the new version dialog presses Download, then Launch, that many seconds apart. The default is 1. |
+| `MACRUFUS_DEBUG_FIDO=<n>[,<version>]` | With `fido`: pick the version (by index), then press Continue n times. Up to 4 presses reach the architectures and never press Download. 5 also presses Download, but only when `MACRUFUS_DEBUG_FIDO_DOWNLOAD=1` is set. |
+| `MACRUFUS_DEBUG_FIDO_ARCH=<arch>` | The architecture Fido preselects, for example `x64`, instead of the one the app runs as (`ARM64`, or `x64` on Intel and under Rosetta). |
+| `MACRUFUS_DEBUG_FIDO_URL=<url>` | With `fido`: the dialog returns this link at once, so the ISO download runs on a local test file. |
+
+### Drop-downs, keys and appearance
+
+| Variable | Effect |
+|---|---|
+| `MACRUFUS_DEBUG_DROPDOWN=<combo>[:<item>]` | Once the state is set up, open a main window drop-down (`device`, `boot`, `imageoption`, `units`, `partition`, `target`, `fs`, `cluster`, `passes`), optionally with another item highlighted. With `fido`, the value is a number n instead: after the `MACRUFUS_DEBUG_FIDO` presses, open the drop-down list of combo n (0 is Version). |
+| `MACRUFUS_DEBUG_DROPDOWN_MAX=<n>` | Show at most n items in an open drop-down, to see its scroll bar. |
+| `MACRUFUS_DEBUG_TOOLTIP=<control>` | With `tooltip`: `device`, `boot`, `select`, `target`, `start`, `lang`, `label`, `advanced`, `csm` or `status`. A disabled control shows no tooltip, as on Windows. |
+| `MACRUFUS_DEBUG_THEMEFLIP=<s>` | Switch between light and dark that many seconds after launch, as a live change of the macOS appearance does. This also works while a dialog is up, for example with `about` or `policy`. |
+| `MACRUFUS_DEBUG_KEYS=<key>,…` | Once the state is set up, send these keys to the main window one by one, and print the status text after each. Each key is sent when no operation runs. See the key syntax below. |
+| `MACRUFUS_DEBUG_FOCUSLOG=1` | Print `[focus] <window title>: <control id>` whenever the keyboard focus moves in a window, and `[beep] <window title>: <key>` for a key that no control takes. See [Checking the keyboard](#checking-the-keyboard). |
+
+`MACRUFUS_DEBUG_KEYS` accepts:
+
+- `[ctrl-][alt-]<character>`: cheat keys. `ctrl-` is Control and `alt-` is Option. For example, `ctrl-alt-f` is
+  Control+Option+F, and `alt-+` is Option with +,
+- `hdd`: a click on **List USB Hard Drives**,
+- `drop=<path>`: an image dropped on the window,
+- `wheel=<combo>:<lines>`: the mouse wheel over a closed drop-down. Combo names are as in
+  `MACRUFUS_DEBUG_DROPDOWN`. Positive values scroll away from the user.
+
+### Checking the keyboard
+
+With `MACRUFUS_DEBUG_FOCUSLOG=1`:
+
+- `[focus]` lines name rufus.rc IDs, `IDC_MULTI_TOOLBAR[n]` for a toolbar button, or `(window)` when no control has
+  the focus.
+- Post Tab, Shift+Tab and arrow keys to the app (`CGEvent.postToPid`) to check the tab order and the initial focus
+  of each dialog.
+- The keyboard handling does not depend on the macOS Keyboard navigation setting, so test with that setting off.
+- `[beep]` lines mark keys where macOS plays the alert sound: an Option key without a mnemonic, or a cheat key
+  while an operation runs. Windows' dialog manager beeps for the same keys, pressed with Alt.
+
+### An unattended run
+
+An end-to-end run of the GUI on an attached image:
+
+```sh
+MACRUFUS_ALLOW_VIRTUAL=1 MACRUFUS_DEBUG_DEVICE=disk11 MACRUFUS_DEBUG_IMAGE=$PWD/alpine.iso \
+MACRUFUS_DEBUG_STATE=start MACRUFUS_DEBUG_AUTOCONFIRM=1 .build/debug/MacRufus
+```
+
+### Settings in test runs
+
+- The debug app stores its settings under the `MacRufus` defaults domain. The release app uses
+  `io.github.leventehogger.macrufus`.
+- Command-line defaults override the settings for one run, for example `-Locale en-US` or `-DarkMode 1`.
+  `DarkMode` is 0 to follow the system, 1 for dark and 2 for light.
+- A run with such an override is a test run. In a debug build, so is a run with any `MACRUFUS_DEBUG_*` variable.
+- The settings of a test run are volatile, and nothing it changes is saved. Screenshot runs therefore never touch
+  the user's choices.
+- Do not use `defaults write` on either domain for tests.
+
+### Compared with Rufus in Windows 11
+
+Rufus 4.16 ARM64 and Fido 1.72 were driven key by key in a Windows 11 ARM64 VM: QEMU, with input through QMP and a
+`usb-audio` device recording to a WAV file to hear `MessageBeep`. MacRufus was driven the same way, with
+`MACRUFUS_DEBUG_FOCUSLOG=1` and keys posted to its process. Keys are named below as on the Mac: Rufus' Alt is
+Option, and Ctrl is Control. These were compared, and they match:
+
+- **Windows User Experience dialog**, with a Windows 11 ISO (build 26300):
+  - the nine rows and their defaults, and the focus on OK,
+  - Tab and Shift+Tab: OK, Cancel, the first choice, and the username edit after its checkbox,
+  - the arrow keys: Down from the local account row goes into the username edit, whose text is selected. Down in
+    the edit stays there. Space in the edit types a space,
+  - Space on a choice,
+  - the "SILENTLY erase disk" row with the edition list, which preselects the second edition. It appears after the
+    privacy row once the username, regional and privacy rows are checked.
+- **Fido without a network:**
+  - the first state: Windows 11, Continue and Close, nothing focused,
+  - Return and Esc do nothing until a button has the focus,
+  - Tab cycles through Continue, Close/Back and the list,
+  - Return on Continue walks through the stages, with the focus kept on Continue,
+  - the error at the Microsoft request: "Error: The remote name could not be resolved: 'vlscppe.microsoft.com'" in
+    the title, and a message box. After it, the edition list and Continue are usable again.
+
+  To run MacRufus offline, use `sandbox-exec` with a profile that denies `network-outbound` and the
+  `com.apple.dnssd.service` lookup.
+- **Mouse wheel on drop-downs:** over a closed Win32 drop-down, one item per notch, with or without the focus. The
+  focus and the tooltip stay where they are. Over Fido's lists, the wheel works only while the list has the
+  keyboard focus.
+- **F4 and Option+Down/Up** (Rufus' Alt+Down/Up) open and close a drop-down. The arrow keys on a closed drop-down
+  change the selection.
+- **Option keys** (Rufus' Alt keys): a cheat key acts silently. Any other Option key beeps (`[beep]` lines in the
+  focus log). While an operation runs, every Option letter beeps, because the cheat keys are off. Option with +
+  or - still works.
+- **Tooltips** appear after about half a second. They hide after 5 seconds, or after 10 or 30 seconds for the
+  controls that Rufus gives longer durations. The target system tooltip stays for 30 seconds.
+
+## Update check
+
+`Fido.ver` is read at launch. The DBX and update checks run 15 seconds later, unless the update policy disables
+them.
+
+To test against a local server:
+
+1. Serve a test tree:
+
+   ```sh
+   python3 -m http.server 8765 --bind 127.0.0.1
+   ```
+
+2. Point `MACRUFUS_DEBUG_UPDATE_URL`, and `MACRUFUS_DEBUG_DBX_URL` if needed, at it.
+3. Sign the version files and downloads with `scripts/sign-update.sh`. Otherwise the check stops at the signature,
+   as it should.
+
+Useful settings on the command line:
+
+| Option | Effect |
+|---|---|
+| `-VerboseUpdateCheck 2` | Log every step. |
+| `-UpdateCheckInterval 86400 -LastUpdateCheck 0` | Make the check due. Negative values need plist syntax: `-UpdateCheckInterval '<integer>-1</integer>'`. |
+| `-CheckForBetas 1` | Add the beta channel. |
+
+With `CFFIXED_USER_HOME=<dir>`, the downloaded DBX files go to `<dir>/Library/Application Support/MacRufus` instead
+of the user's folder.
+
+```sh
+MACRUFUS_DEBUG_STDOUT=1 MACRUFUS_DEBUG_UPDATE_URL=http://127.0.0.1:8765/ \
+MACRUFUS_DEBUG_DBX_URL=http://127.0.0.1:8765/ CFFIXED_USER_HOME=/tmp/mr-home \
+.build/debug/MacRufus -UpdateCheckInterval 86400 -LastUpdateCheck 0 -VerboseUpdateCheck 2
+```
+
+HTTP errors from the server, such as 404 while the repository is private, and network errors end the check
+quietly, as in Rufus. The app writes log lines and shows "Updates: Unable to access version data" for 3 seconds. It
+shows a dialog only for Check Now.
+
+### Self-update end to end
+
+**Launch** in the new version dialog replaces the running app bundle with the one in the downloaded DMG
+(`MacRufusSelfUpdate` in `RufusCore/Update.swift`). It therefore needs an installed app bundle. The bare
+`.build/debug/MacRufus` falls back to opening the DMG in Finder.
+
+1. **Build test bundles.** `$S` is a scratch folder. Never use `/Applications`.
+
+   ```sh
+   # debug build, Info.plist version 1.0.0, id io.github.leventehogger.macrufus.test
+   scripts/build-app.sh --test 1.0.0
+   ditto build/MacRufus.app $S/Apps/MacRufus.app
+   scripts/build-app.sh --test 1.0.1 && scripts/make-dmg.sh --skip-build    # build/MacRufus-1.0-1.dmg
+   ```
+
+   - Test bundles are universal unless `--flavour arm64` or `--flavour x64` is given.
+   - An app installs only an update of its own flavor, and reads `macrufus_mac_<flavour>.ver` (`universal`,
+     `arm64`, `x64`).
+   - A test bundle reports the version in its Info.plist (`MacRufusTestVersion`, read by debug builds only).
+   - A test bundle has its own bundle identifier, so its settings never reach `io.github.leventehogger.macrufus`.
+
+2. **Sign with a throwaway key.** Sign the DMG and a `.ver` that offers 1.0.1:
+
+   ```sh
+   openssl genrsa -out $S/key.pem 2048
+   MACRUFUS_SIGNING_KEY=$S/key.pem scripts/sign-update.sh -o $S/srv/update …
+   ```
+
+   `-o` puts the DMG's signature in the update directory of the test server, where the app fetches
+   `<DMG name>.sig`. It never goes into the repository's `update/`.
+
+3. **Serve the files and start the old bundle.** Start it with `open`, so that it runs as its own application, as
+   after a double-click:
+
+   ```sh
+   open -n -a $S/Apps/MacRufus.app -o $S/out.log \
+     --env MACRUFUS_DEBUG_STATE=checknow --env MACRUFUS_DEBUG_AUTOCONFIRM=1 --env MACRUFUS_DEBUG_STDOUT=1 \
+     --env MACRUFUS_DEBUG_UPDATE_URL=http://127.0.0.1:8765/update/ --env MACRUFUS_DEBUG_SAVEDIR=$S/dl \
+     --env "MACRUFUS_DEBUG_UPDATE_KEY=$(openssl rsa -in $S/key.pem -pubout | openssl rsa -pubin -noout -modulus)" \
+     --env MACRUFUS_DEBUG_UPDATE_STEP=3 --env CFFIXED_USER_HOME=$S/home
+   ```
+
+   To run the x86_64 slice of a universal bundle, start it with
+   `arch -x86_64 $S/Apps/MacRufus.app/Contents/MacOS/MacRufus` and the same variables. `open --arch x86_64`
+   instead of `open` also works.
+
+4. **Check the log.** It shows the download, `Attached …`, `Found MacRufus.app 1.0.1 …`, `Replaced …`,
+   `Detached …` and `Started … (pid N)`. The old process exits, and the new one opens as "MacRufus 1.0.1". In
+   debug builds, the new instance gets the `MACRUFUS_*` variables and `CFFIXED_USER_HOME` of the old one.
+
+5. **Test the other paths:**
+   - a `.ver` or DMG whose `.sig` does not match,
+   - a server that announces a longer file than it sends,
+   - a `.ver` with the same or an older version,
+   - a read-only folder (`chmod 555 $S/Apps`), or the app started from its attached DMG: both fall back to Finder,
+   - `MACRUFUS_DEBUG_CANCELAFTER` (Abort) with a slow server,
+   - a DMG whose signature is missing from the update directory,
+   - a DMG of another flavor. **Launch** then logs `'MacRufus.app' is arm64 only, not universal as this one`.
+
+**Unit tests.**
+
+- `swift test --filter SelfUpdateTests` covers the install itself, on fake bundles.
+- This checks a DMG made by `scripts/make-dmg.sh` and signed by `scripts/sign-update.sh`. The signature is taken
+  from `update/`, or from `MACRUFUS_TEST_RELEASE_SIG=<file>`:
+
+  ```sh
+  MACRUFUS_TEST_RELEASE_DMG=<dmg> MACRUFUS_DEBUG_UPDATE_KEY=<modulus> swift test --filter releaseDMGIsInstallable
+  ```
+
+### Fido
+
+`MACRUFUS_DEBUG_STATE=fido MACRUFUS_DEBUG_FIDO=4` walks through Fido's stages against Microsoft's servers. It sends
+only the requests that list releases, languages and links.
+
+- Do not press Download in tests, because it fetches a full ISO. Use `MACRUFUS_DEBUG_FIDO_URL` with a local file
+  instead.
+- To check a downloaded Fido script, with its `.sig` next to it, run the command below. It checks Rufus' signature,
+  the Bled decompression and what the port reads from the script.
+
+  ```sh
+  MACRUFUS_TEST_FIDO_LZMA=<Fido.ps1.lzma> swift test --filter realScript
+  ```
+
+## Booting the result in QEMU
+
+Install QEMU with `brew install qemu`. Boot the image as a USB stick on an emulated xHCI controller:
+
+- Use `snapshot=on`, so that the image itself is not modified.
+- Use `-cpu max`. Recent kernels need x86-64-v2 or newer.
+
+BIOS:
+
+```sh
+qemu-system-x86_64 -cpu max -m 2048 \
+  -device qemu-xhci -device usb-storage,drive=u,bootindex=0 \
+  -drive file=test.img,format=raw,if=none,id=u,snapshot=on
+```
+
+UEFI, with the edk2 firmware that QEMU ships:
+
+```sh
+qemu-system-x86_64 -cpu max -m 2048 \
+  -drive if=pflash,format=raw,readonly=on,file=$(brew --prefix qemu)/share/qemu/edk2-x86_64-code.fd \
+  -device qemu-xhci -device usb-storage,drive=u,bootindex=0 \
+  -drive file=test.img,format=raw,if=none,id=u,snapshot=on
+```
+
+Detach the image (`diskutil eject diskN`) before you boot it, so that macOS does not mount it in the meantime.
+
+For scripted runs, add `-display none -monitor unix:q.sock,server,nowait`. Take screenshots with the monitor's
+`screendump` command.
+
+## Boot matrix
+
+`scripts/bootmatrix/` writes an image the way the GUI does, and boots the result headless, one VM at a time.
+
+| Script | What it does |
+|---|---|
+| `write.sh TARGET.img SIZE_GB ISO\|none [MACRUFUS_DEBUG_*=…]` | Creates a sparse image, attaches it, checks that the device is that image, and runs the debug app in the `start` state with AUTOCONFIRM. The app's log goes to `TARGET.log`. Its `[debug] start with:` line shows the selections actually used. |
+| `boot.py TARGET.img MODE OUT --wait S --match REGEX` | Boots the image with `snapshot=on`. MODE is `bios`, `uefi`, `sb` or `arm64`. It takes a QMP screendump every `--every` seconds, reads it with macOS Vision OCR, and stops when the screen or the serial log matches. |
+| `qmpctl.py OUT shot\|keys\|type\|typehu\|reset-esc\|hmp …` | Drives the running VM, for example Windows Setup pages or the edk2 shell. |
+
+Because `write.sh` runs the app, the job comes from `AppController`: the boot check, the WUE dialog, downloads and
+label rules. `--makejob` skips all of these.
+
+```sh
+B=scripts/bootmatrix
+$B/write.sh /tmp/t/deb.img 8 debian.iso MACRUFUS_DEBUG_PARTITION=GPT MACRUFUS_DEBUG_FS=NTFS
+$B/boot.py /tmp/t/deb.img uefi /tmp/t/deb_uefi --wait 600 --match "Graphical install"
+rm /tmp/t/deb.img
+```
+
+### Settings for specific images
+
+| Case | What to set |
+|---|---|
+| ISOHybrid prompt | `MACRUFUS_DEBUG_CHOICE=last` answers it with DD. |
+| Windows media | `MACRUFUS_DEBUG_WUE` picks the WUE options. For example, `0x6D`: bypass, no online account, no data collection, local account, regional settings. |
+| Windows To Go | Needs about 16 GB of real disk space. `--nosnap` keeps the first boot's writes in the image, so that you can check it afterwards. |
+| FAT32 with an `install.wim` over 4 GB | Needs `MACRUFUS_DEBUG_DUAL=1` (Option+E). Rufus offers FAT32 for such an image only then (`IS_FAT32_COMPAT`, rufus.h). |
+| ReactOS | Needs `--usb usb-ehci --smp 1 --mem 1024`. |
+| `sb` mode | Needs a vars file with Microsoft's keys enrolled and Secure Boot on, passed in `SBVARS`. Make it once with virt-firmware (`pip install virt-firmware`), as shown below. |
+
+```sh
+virt-fw-vars --input $(brew --prefix qemu)/share/qemu/edk2-i386-vars.fd --output sbvars.fd \
+  --enroll-microsoft --microsoft-db all --microsoft-kek all --secure-boot
+```
+
+### Results of the last full run
+
+Rufus 4.16 port, December 2026. Every image was written through the GUI path.
+
+| Image | Settings | Boot | Result |
+|---|---|---|---|
+| Alpine 3.25 | MBR FAT32 / GPT FAT32 / DD / FAT32 on 64 GB | BIOS, UEFI | login prompt |
+| Alpine | NTFS (MBR, GPT) | BIOS, UEFI | Syslinux / UEFI:NTFS boot; Alpine's initramfs and GRUB cannot read NTFS (same with Rufus) |
+| Alpine | GPT FAT32 | UEFI Secure Boot | refused (unsigned loader): Secure Boot is enforced |
+| Debian 13 netinst | MBR, GPT, DD, NTFS MBR/GPT, persistence 2 GB | BIOS, UEFI | installer menu |
+| Debian 13 netinst | GPT FAT32 | UEFI Secure Boot | GRUB menu (shim chain) |
+| Debian 13 live | persistence, MBR/BIOS and GPT/UEFI | BIOS, UEFI | a file written before a reboot is still there |
+| TinyCore | MBR FAT32, DD, FAT32 on 64 GB | BIOS | desktop; NTFS is refused (Syslinux 4) as in Rufus |
+| ReactOS 0.4.16 | MBR FAT32 | BIOS | first setup page |
+| FreeDOS | MBR FAT32 | BIOS | `C:\>` with the keyboard layout set |
+| Non bootable | MBR FAT32 | BIOS | no boot code (as expected) |
+| Windows 11 x64 | GPT NTFS + UEFI:NTFS, WUE | UEFI, UEFI Secure Boot | Setup to the disk page, no "can't run" page; LabConfig keys in boot.wim, `$OEM$` unattend |
+| Windows 11 x64 | MBR NTFS, WUE | BIOS | Setup to the disk page |
+| Windows 11 x64 | Option+E FAT32, split `install.swm`, WUE | BIOS, UEFI, UEFI Secure Boot | Setup to the disk page |
+| Windows 11 ARM64 | GPT NTFS + UEFI:NTFS, WUE | arm64 UEFI (HVF) | Setup to the disk page |
+| Windows To Go x64 (Windows 11 Home, 26300) | GPT NTFS, WUE defaults (bypass online account, internal drives offline) | UEFI, `usb-storage` | first boot (~40 min under TCG) to the OOBE region page; at Shift+F10: SanPolicy 4, `san` Offline Internal, a blank AHCI disk Offline, PortableOperatingSystem 1, BypassNRO 1 |
+| Windows To Go x64 | MBR NTFS (+ UEFI:NTFS), WUE defaults | BIOS, `usb-storage` | same: OOBE region page, the blank disk Offline; "I don't have internet" offered |
+| Windows To Go x64 | GPT NTFS, WUE `0x7C` (local account, no data collection, regional settings) | UEFI, `usb-storage` | region, keyboard, privacy and account pages skipped; network page ("I don't have internet"), then the desktop as the local account (administrator, Windows To Go notice); one transient "Why did my PC restart?" page on the first try, Next retried OOBE (a Windows/TCG timing issue: the answer file is Rufus' own) |
+
 ## Comparing volumes with Windows
 
 MacRufus writes volumes itself instead of using Windows. Each layout was therefore compared with what Windows
@@ -274,8 +693,8 @@ The `F` line of a file ends in a letter that says how the file was created and w
 | `s` | A CRT stream | In 4 KB calls |
 | `w` | Written with one call per `W` line | One call per `W` line |
 
-`w` reproduces syslinux.c's `WriteFile()` calls. To use it, edit the `F` line of `ldlinux.sys` to `w`, and split its
-`W` line into the system file and the 1 KB ADV. This matches what the WinPE replayer does.
+`w` reproduces syslinux.c's `WriteFile()` calls. To use it, edit the `F` line of `ldlinux.sys` to `w`, and split
+its `W` line into the system file and the 1 KB ADV. This matches what the WinPE replayer does.
 
 On NTFS, an `A` line (the `CreateFile()` attributes) is applied where it stands, after the file is closed, as the
 flow does.
@@ -426,12 +845,12 @@ by `FormatExTests.fourKSectorBootSignatures`, `FileSystemParamsTests.largeFAT32F
 (`logical_block_size=4096`):
 
 - **FAT16, FAT32 (`/A:4096`) and exFAT** on 1 GB partitions: the layouts are FormatEx's, including exFAT's FAT at
-  sector 32. Windows writes the boot signatures at bytes 510–511 of each sector, and the exFAT boot code's 512-byte
-  pieces at offsets 512 and 1024.
+  sector 32. Windows writes the boot signatures at bytes 510–511 of each sector, and the exFAT boot code's
+  512-byte pieces at offsets 512 and 1024.
 - **NTFS** on a 1023 MB partition (4 KB clusters, 1 KB records, the MFT at cluster 0x15500, its zone up to
   0x1D4E0): the layout is FormatExNTFS's layout of the same volume in 4 KB sectors.
-- **The NTFS upgrade** at 8 GB and 64 GB also matches. TxF's CLFS log keeps its 512-byte sector signatures, but puts
-  its blocks on 4 KB boundaries and scales the block offsets of its LSNs by 8
+- **The NTFS upgrade** at 8 GB and 64 GB also matches. TxF's CLFS log keeps its 512-byte sector signatures, but
+  puts its blocks on 4 KB boundaries and scales the block offsets of its LSNs by 8
   (`FormatExNTFSUpgradeTests.txfLogOnFourKSectorsIsWindows`).
 - **UDF** on 4K-native 1 GB and 8 GB drives: the layout is uudf's with 4 KB blocks. The main volume descriptor
   sequence is at block 32, an 8 KB integrity sequence at block 64, and the recognition descriptors are still 2 KB
@@ -449,376 +868,3 @@ FFU images are checked against DISM in WinPE under QEMU. Use the UEFI recipe fro
 - The other way round: `dism /Apply-Ffu` applies a helper-written image.
 
 Run `mountvol /N` in WinPE first. Otherwise Windows mounts the applied volumes and writes to them.
-
-## Recovery after a killed helper
-
-On SIGTERM, SIGINT and SIGHUP, the helper unmounts the target and restores the UDF descriptors it changed.
-
-After a SIGKILL or a crash, the next helper started on the same target cleans up. This applies to the production
-entry point and to `--fsformat`, `--fswrite`, `--fsverify`, `--fscopytree` and `--fscat`. The helper:
-
-- unmounts what was left mounted on a `macrufus-*` mount point,
-- restores UDF volumes that are still claimed for writing,
-- removes the private directories (`/private/tmp/macrufus-helper.<pid>.XXXXXX`) of helpers that no longer run,
-  with the temporary files in them, after unmounting what is still mounted inside.
-
-It leaves a directory alone if it still holds a mount, is not 0700, or is owned by another user. All of this is
-logged.
-
-To test it:
-
-1. Start a `--pipe` job with an archive (`--makejob … --zip`).
-2. While the helper logs `Extracting:` lines of the archive, stop it with `kill -9`.
-3. Run a job on the same target again.
-
-## GUI debug hooks
-
-Debug builds of the app read the environment variables below (`Sources/MacRufus/Debug/DebugState.swift`).
-
-### State and selection
-
-| Variable | Effect |
-|---|---|
-| `MACRUFUS_ALLOW_VIRTUAL=1` | Run the helper on a disk image target without the administrator prompt. Disk images are listed in every build, as Rufus lists VHDs. |
-| `MACRUFUS_DEBUG_STATE=<state>` | Open in a given state or dialog. See the list below. |
-| `MACRUFUS_DEBUG_IMAGE=<path>` | The image to scan first, for the states that need one. |
-| `MACRUFUS_DEBUG_LANG=<code>` | With `image`: pick that language in the language menu once the image is scanned, to see what a language change keeps. |
-| `MACRUFUS_DEBUG_DEVICE=diskN` | The device to select. |
-| `MACRUFUS_DEBUG_ONLY_DEVICE=diskN` | List only that attached disk image: no real drive and no other image. For GUI tests that post keys. |
-| `MACRUFUS_DEBUG_BOOT`, `MACRUFUS_DEBUG_FS`, `MACRUFUS_DEBUG_NONBOOTABLE=1` | For `start`: the boot selection or file system entry (by prefix), or non-bootable. The log's `[debug] start with:` line shows what was selected. A file system the image does not allow is not picked. |
-| `MACRUFUS_DEBUG_PARTITION`, `MACRUFUS_DEBUG_IMAGEOPTION` | For `start`: the partition scheme (`MBR`, `GPT`) or image option (`Windows To Go`) entry, by prefix. |
-| `MACRUFUS_DEBUG_PERSIST_UNITS`, `MACRUFUS_DEBUG_PERSIST` | The persistence units index and the slider position. |
-| `MACRUFUS_DEBUG_DUAL=1` | For `start`: Alt-E (dual UEFI/BIOS Windows media, FAT32 with a split `install.wim`). |
-| `MACRUFUS_DEBUG_FAILJOB=1` | Send the helper a target it cannot open, to test the error path. |
-
-A state is applied by the first window only, not again after a relaunch.
-
-The values of `MACRUFUS_DEBUG_STATE`:
-
-- **Main window:** `image`, `advanced`, `running`, `done`, `error`, `cancelled`, `start`, `cancelprompt`, `list`,
-  `notify`.
-- **Dialogs:** `wue`, `about`, `license`, `policy`, `firstrun`, `log`, `lang`, `hash`, `isohybrid`, `badblocks`.
-- **`checknow`:** Check Now of the update policy.
-- **`fido`:** the ISO download dialog.
-- **`select`:** the SELECT open panel. **`selectmenu`:** the SELECT split button menu.
-- **`editmenu`:** the edit context menu of the log, with a word selected. With `MACRUFUS_DEBUG_EDITMENU=label`,
-  the menu of the label edit instead.
-- **`tooltip`:** a control's tooltip. See `MACRUFUS_DEBUG_TOOLTIP`.
-
-### Prompts and timing
-
-| Variable | Effect |
-|---|---|
-| `MACRUFUS_DEBUG_AUTOCONFIRM=1` | Answer every prompt with its positive button, and echo the log to stdout. |
-| `MACRUFUS_DEBUG_KEEPCLOSE=1` | With AUTOCONFIRM: leave the completion notification open. |
-| `MACRUFUS_DEBUG_CHOICE=<n\|last>` | With AUTOCONFIRM: the choice a selection prompt gets instead of the first (1-based). For example, `last` selects DD in the ISOHybrid prompt. |
-| `MACRUFUS_DEBUG_WUE=<flags>` | With AUTOCONFIRM: answer the Windows User Experience dialog with these `UNATTEND_*` bits (decimal or `0x` hex) instead of its preselected options. |
-| `MACRUFUS_DEBUG_USERNAME=<name>` | Replace the prefilled account name in the Windows User Experience dialog. Also works without AUTOCONFIRM, for screenshots. |
-| `MACRUFUS_DEBUG_CANCELAFTER=<s>` | For `start`, `running` and `fido`: press CANCEL after that many seconds. The prompt stays up unless AUTOCONFIRM answers it. For `image`: that many seconds after the scan of `MACRUFUS_DEBUG_IMAGE` starts, log whether a quit request is refused, then press CLOSE, which cancels the scan. In the new version dialog, with AUTOCONFIRM: press Abort that many seconds into the download. |
-| `MACRUFUS_DEBUG_DONEAFTER=<s>[,error\|cancelled]` | For `running`: the operation completes after that many seconds, also while a prompt is up. |
-| `MACRUFUS_DEBUG_STDOUT=1` | Echo the log to stdout. AUTOCONFIRM does this too. |
-
-### Updates and downloads
-
-| Variable | Effect |
-|---|---|
-| `MACRUFUS_DEBUG_UPDATE_URL=<url>/` | The server of the version files and `Fido.ver`, instead of `RufusUpdateCheck.serverURL`. |
-| `MACRUFUS_DEBUG_DBX_URL=<url>/` | Replaces `https://api.github.com/` in the DBX update check, for both the commits query and the download. |
-| `MACRUFUS_DEBUG_SAVEDIR=<dir>` | Save the update and ISO downloads there, without the save panel. |
-| `MACRUFUS_DEBUG_UPDATE_KEY=<hex>` | Replace the update signing key with the modulus of a test key, for version files and DMGs signed with a throwaway key. Get the modulus with `openssl rsa -pubin -noout -modulus`, with or without the `Modulus=` prefix. |
-| `MACRUFUS_DEBUG_UPDATE_STEP=<s>` | With AUTOCONFIRM: the new version dialog presses Download, then Launch, that many seconds apart. The default is 1. |
-| `MACRUFUS_DEBUG_FIDO=<n>[,<version>]` | With `fido`: pick the version (by index), then press Continue n times. Up to 4 presses reach the architectures and never press Download. 5 also presses Download, but only when `MACRUFUS_DEBUG_FIDO_DOWNLOAD=1` is set. |
-| `MACRUFUS_DEBUG_FIDO_ARCH=<arch>` | The architecture Fido preselects, for example `x64`, instead of the one the app runs as (`ARM64`, or `x64` on Intel and under Rosetta). |
-| `MACRUFUS_DEBUG_FIDO_URL=<url>` | With `fido`: the dialog returns this link at once, so the ISO download runs on a local test file. |
-
-### Drop-downs, keys and appearance
-
-| Variable | Effect |
-|---|---|
-| `MACRUFUS_DEBUG_DROPDOWN=<combo>[:<item>]` | Once the state is set up, open a main window drop-down (`device`, `boot`, `imageoption`, `units`, `partition`, `target`, `fs`, `cluster`, `passes`), optionally with another item highlighted. With `fido`, the value is a number n instead: after the `MACRUFUS_DEBUG_FIDO` presses, open the drop-down list of combo n (0 is Version). |
-| `MACRUFUS_DEBUG_DROPDOWN_MAX=<n>` | Show at most n items in an open drop-down, to see its scroll bar. |
-| `MACRUFUS_DEBUG_TOOLTIP=<control>` | With `tooltip`: `device`, `boot`, `select`, `target`, `start`, `lang`, `label`, `advanced`, `csm` or `status`. A disabled control shows no tooltip, as on Windows. |
-| `MACRUFUS_DEBUG_THEMEFLIP=<s>` | Switch between light and dark that many seconds after launch, as a live change of the macOS appearance does. This also works while a dialog is up, for example with `about` or `policy`. |
-| `MACRUFUS_DEBUG_KEYS=<key>,…` | Once the state is set up, send these keys to the main window one by one, and print the status text after each. Each key is sent when no operation runs. See the key syntax below. |
-| `MACRUFUS_DEBUG_FOCUSLOG=1` | Print `[focus] <window title>: <control id>` whenever the keyboard focus moves in a window, and `[beep] <window title>: <key>` for a key that no control takes. See [Checking the keyboard](#checking-the-keyboard). |
-
-`MACRUFUS_DEBUG_KEYS` accepts:
-
-- `[ctrl-][alt-]<character>`: cheat keys, for example `ctrl-alt-f` or `alt-+`,
-- `hdd`: a click on **List USB Hard Drives**,
-- `drop=<path>`: an image dropped on the window,
-- `wheel=<combo>:<lines>`: the mouse wheel over a closed drop-down. Combo names are as in
-  `MACRUFUS_DEBUG_DROPDOWN`. Positive values scroll away from the user.
-
-### Checking the keyboard
-
-With `MACRUFUS_DEBUG_FOCUSLOG=1`:
-
-- `[focus]` lines name rufus.rc IDs, `IDC_MULTI_TOOLBAR[n]` for a toolbar button, or `(window)` when no control has
-  the focus.
-- Post Tab, Shift+Tab and arrow keys to the app (`CGEvent.postToPid`) to check the tab order and the initial focus
-  of each dialog.
-- The keyboard handling does not depend on the macOS Keyboard navigation setting, so test with that setting off.
-- `[beep]` lines mark keys where macOS plays the alert sound. Windows' dialog manager beeps for the same keys: an Alt
-  key without a mnemonic, or a cheat key while an operation runs.
-
-### An unattended run
-
-An end-to-end run of the GUI on an attached image:
-
-```sh
-MACRUFUS_ALLOW_VIRTUAL=1 MACRUFUS_DEBUG_DEVICE=disk11 MACRUFUS_DEBUG_IMAGE=$PWD/alpine.iso \
-MACRUFUS_DEBUG_STATE=start MACRUFUS_DEBUG_AUTOCONFIRM=1 .build/debug/MacRufus
-```
-
-### Settings in test runs
-
-- The debug app stores its settings under the `MacRufus` defaults domain. The release app uses
-  `io.github.leventehogger.macrufus`.
-- Command-line defaults override the settings for one run, for example `-Locale en-US` or `-DarkMode 1`.
-  `DarkMode` is 0 to follow the system, 1 for dark and 2 for light.
-- A run with such an override is a test run. In a debug build, so is a run with any `MACRUFUS_DEBUG_*` variable.
-- The settings of a test run are volatile, and nothing it changes is saved. Screenshot runs therefore never touch
-  the user's choices.
-- Do not use `defaults write` on either domain for tests.
-
-### Compared with Rufus in Windows 11
-
-Rufus 4.16 ARM64 and Fido 1.72 were driven key by key in a Windows 11 ARM64 VM: QEMU, with input through QMP and a
-`usb-audio` device recording to a WAV file to hear `MessageBeep`. MacRufus was driven the same way, with
-`MACRUFUS_DEBUG_FOCUSLOG=1` and keys posted to its process. These were compared, and they match:
-
-- **Windows User Experience dialog**, with a Windows 11 ISO (build 26300):
-  - the nine rows and their defaults, and the focus on OK,
-  - Tab and Shift+Tab: OK, Cancel, the first choice, and the username edit after its checkbox,
-  - the arrow keys: Down from the local account row goes into the username edit, whose text is selected. Down in
-    the edit stays there. Space in the edit types a space,
-  - Space on a choice,
-  - the "SILENTLY erase disk" row with the edition list, which preselects the second edition. It appears after the
-    privacy row once the username, regional and privacy rows are checked.
-- **Fido without a network:**
-  - the first state: Windows 11, Continue and Close, nothing focused,
-  - Return and Esc do nothing until a button has the focus,
-  - Tab cycles through Continue, Close/Back and the list,
-  - Return on Continue walks through the stages, with the focus kept on Continue,
-  - the error at the Microsoft request: "Error: The remote name could not be resolved: 'vlscppe.microsoft.com'" in
-    the title, and a message box. After it, the edition list and Continue are usable again.
-
-  To run MacRufus offline, use `sandbox-exec` with a profile that denies `network-outbound` and the
-  `com.apple.dnssd.service` lookup.
-- **Mouse wheel on drop-downs:** over a closed Win32 drop-down, one item per notch, with or without the focus. The
-  focus and the tooltip stay where they are. Over Fido's lists, the wheel works only while the list has the
-  keyboard focus.
-- **F4 and Alt+Down/Up** open and close a drop-down. The arrow keys on a closed drop-down change the selection.
-- **Alt keys:** a cheat key acts silently. Any other Alt key beeps (`[beep]` lines in the focus log). While an
-  operation runs, every Alt letter beeps, because the cheat keys are off. Alt +/- still works.
-- **Tooltips** appear after about half a second. They hide after 5 seconds, or after 10 or 30 seconds for the
-  controls that Rufus gives longer durations. The target system tooltip stays for 30 seconds.
-
-## Update check
-
-`Fido.ver` is read at launch. The DBX and update checks run 15 seconds later, unless the update policy disables
-them.
-
-To test against a local server:
-
-1. Serve a test tree:
-
-   ```sh
-   python3 -m http.server 8765 --bind 127.0.0.1
-   ```
-
-2. Point `MACRUFUS_DEBUG_UPDATE_URL`, and `MACRUFUS_DEBUG_DBX_URL` if needed, at it.
-3. Sign the version files and downloads with `scripts/sign-update.sh`. Otherwise the check stops at the signature,
-   as it should.
-
-Useful settings on the command line:
-
-| Option | Effect |
-|---|---|
-| `-VerboseUpdateCheck 2` | Log every step. |
-| `-UpdateCheckInterval 86400 -LastUpdateCheck 0` | Make the check due. Negative values need plist syntax: `-UpdateCheckInterval '<integer>-1</integer>'`. |
-| `-CheckForBetas 1` | Add the beta channel. |
-
-With `CFFIXED_USER_HOME=<dir>`, the downloaded DBX files go to `<dir>/Library/Application Support/MacRufus` instead
-of the user's folder.
-
-```sh
-MACRUFUS_DEBUG_STDOUT=1 MACRUFUS_DEBUG_UPDATE_URL=http://127.0.0.1:8765/ MACRUFUS_DEBUG_DBX_URL=http://127.0.0.1:8765/ \
-CFFIXED_USER_HOME=/tmp/mr-home .build/debug/MacRufus -UpdateCheckInterval 86400 -LastUpdateCheck 0 -VerboseUpdateCheck 2
-```
-
-HTTP errors from the server, such as 404 while the repository is private, and network errors end the check
-quietly, as in Rufus. The app writes log lines and shows "Updates: Unable to access version data" for 3 seconds. It
-shows a dialog only for Check Now.
-
-### Self-update end to end
-
-**Launch** in the new version dialog replaces the running app bundle with the one in the downloaded DMG
-(`MacRufusSelfUpdate` in `RufusCore/Update.swift`). It therefore needs an installed app bundle. The bare
-`.build/debug/MacRufus` falls back to opening the DMG in Finder.
-
-**1. Build test bundles.** `$S` is a scratch folder. Never use `/Applications`.
-
-```sh
-scripts/build-app.sh --test 1.0.0          # debug build, Info.plist version 1.0.0, id io.github.leventehogger.macrufus.test
-ditto build/MacRufus.app $S/Apps/MacRufus.app
-scripts/build-app.sh --test 1.0.1 && scripts/make-dmg.sh --skip-build # build/MacRufus-1.0-1.dmg
-```
-
-- Test bundles are universal unless `--flavour arm64` or `--flavour x64` is given.
-- An app installs only an update of its own flavor, and reads `macrufus_mac_<flavour>.ver` (`universal`, `arm64`,
-  `x64`).
-- A test bundle reports the version in its Info.plist (`MacRufusTestVersion`, read by debug builds only).
-- A test bundle has its own bundle identifier, so its settings never reach `io.github.leventehogger.macrufus`.
-
-**2. Sign with a throwaway key.** Sign the DMG and a `.ver` that offers 1.0.1:
-
-```sh
-openssl genrsa -out $S/key.pem 2048
-MACRUFUS_SIGNING_KEY=$S/key.pem scripts/sign-update.sh -o $S/srv/update …
-```
-
-`-o` puts the DMG's signature in the update directory of the test server, where the app fetches `<DMG name>.sig`.
-It never goes into the repository's `update/`.
-
-**3. Serve the files and start the old bundle.** Start it with `open`, so that it runs as its own application, as
-after a double-click:
-
-```sh
-open -n -a $S/Apps/MacRufus.app -o $S/out.log \
-  --env MACRUFUS_DEBUG_STATE=checknow --env MACRUFUS_DEBUG_AUTOCONFIRM=1 --env MACRUFUS_DEBUG_STDOUT=1 \
-  --env MACRUFUS_DEBUG_UPDATE_URL=http://127.0.0.1:8765/update/ --env MACRUFUS_DEBUG_SAVEDIR=$S/dl \
-  --env "MACRUFUS_DEBUG_UPDATE_KEY=$(openssl rsa -in $S/key.pem -pubout | openssl rsa -pubin -noout -modulus)" \
-  --env MACRUFUS_DEBUG_UPDATE_STEP=3 --env CFFIXED_USER_HOME=$S/home
-```
-
-To run the x86_64 slice of a universal bundle, start it with `arch -x86_64 $S/Apps/MacRufus.app/Contents/MacOS/MacRufus`
-and the same variables. `open --arch x86_64` instead of `open` also works.
-
-**4. Check the log.** It shows the download, `Attached …`, `Found MacRufus.app 1.0.1 …`, `Replaced …`,
-`Detached …` and `Started … (pid N)`. The old process exits, and the new one opens as "MacRufus 1.0.1". In debug
-builds, the new instance gets the `MACRUFUS_*` variables and `CFFIXED_USER_HOME` of the old one.
-
-**5. Test the other paths:**
-
-- a `.ver` or DMG whose `.sig` does not match,
-- a server that announces a longer file than it sends,
-- a `.ver` with the same or an older version,
-- a read-only folder (`chmod 555 $S/Apps`), or the app started from its attached DMG: both fall back to Finder,
-- `MACRUFUS_DEBUG_CANCELAFTER` (Abort) with a slow server,
-- a DMG whose signature is missing from the update directory,
-- a DMG of another flavor. Launch then logs `'MacRufus.app' is arm64 only, not universal as this one`.
-
-**Unit tests.**
-
-- `swift test --filter SelfUpdateTests` covers the install itself, on fake bundles.
-- This checks a DMG made by `scripts/make-dmg.sh` and signed by `scripts/sign-update.sh`. The signature is taken
-  from `update/`, or from `MACRUFUS_TEST_RELEASE_SIG=<file>`:
-
-  ```sh
-  MACRUFUS_TEST_RELEASE_DMG=<dmg> MACRUFUS_DEBUG_UPDATE_KEY=<modulus> swift test --filter releaseDMGIsInstallable
-  ```
-
-### Fido
-
-`MACRUFUS_DEBUG_STATE=fido MACRUFUS_DEBUG_FIDO=4` walks through Fido's stages against Microsoft's servers. It sends
-only the requests that list releases, languages and links.
-
-- Do not press Download in tests, because it fetches a full ISO. Use `MACRUFUS_DEBUG_FIDO_URL` with a local file
-  instead.
-- To check a downloaded Fido script, with its `.sig` next to it, run the command below. It checks Rufus' signature,
-  the Bled decompression and what the port reads from the script.
-
-  ```sh
-  MACRUFUS_TEST_FIDO_LZMA=<Fido.ps1.lzma> swift test --filter realScript
-  ```
-
-## Booting the result in QEMU
-
-Install QEMU with `brew install qemu`. Boot the image as a USB stick on an emulated xHCI controller:
-
-- Use `snapshot=on`, so that the image itself is not modified.
-- Use `-cpu max`. Recent kernels need x86-64-v2 or newer.
-
-BIOS:
-
-```sh
-qemu-system-x86_64 -cpu max -m 2048 \
-  -device qemu-xhci -device usb-storage,drive=u,bootindex=0 \
-  -drive file=test.img,format=raw,if=none,id=u,snapshot=on
-```
-
-UEFI, with the edk2 firmware that QEMU ships:
-
-```sh
-qemu-system-x86_64 -cpu max -m 2048 \
-  -drive if=pflash,format=raw,readonly=on,file=$(brew --prefix qemu)/share/qemu/edk2-x86_64-code.fd \
-  -device qemu-xhci -device usb-storage,drive=u,bootindex=0 \
-  -drive file=test.img,format=raw,if=none,id=u,snapshot=on
-```
-
-Detach the image (`diskutil eject diskN`) before you boot it, so that macOS does not mount it in the meantime.
-
-For scripted runs, add `-display none -monitor unix:q.sock,server,nowait`. Take screenshots with the monitor's
-`screendump` command.
-
-## Boot matrix
-
-`scripts/bootmatrix/` writes an image the way the GUI does, and boots the result headless, one VM at a time.
-
-| Script | What it does |
-|---|---|
-| `write.sh TARGET.img SIZE_GB ISO\|none [MACRUFUS_DEBUG_*=…]` | Creates a sparse image, attaches it, checks that the device is that image, and runs the debug app in the `start` state with AUTOCONFIRM. The app's log goes to `TARGET.log`. Its `[debug] start with:` line shows the selections actually used. |
-| `boot.py TARGET.img MODE OUT --wait S --match REGEX` | Boots the image with `snapshot=on`. MODE is `bios`, `uefi`, `sb` or `arm64`. It takes a QMP screendump every `--every` seconds, reads it with macOS Vision OCR, and stops when the screen or the serial log matches. |
-| `qmpctl.py OUT shot\|keys\|type\|typehu\|reset-esc\|hmp …` | Drives the running VM, for example Windows Setup pages or the edk2 shell. |
-
-Because `write.sh` runs the app, the job comes from `AppController`: the boot check, the WUE dialog, downloads and
-label rules. `--makejob` skips all of these.
-
-```sh
-B=scripts/bootmatrix
-$B/write.sh /tmp/t/deb.img 8 debian.iso MACRUFUS_DEBUG_PARTITION=GPT MACRUFUS_DEBUG_FS=NTFS
-$B/boot.py /tmp/t/deb.img uefi /tmp/t/deb_uefi --wait 600 --match "Graphical install"
-rm /tmp/t/deb.img
-```
-
-### Settings for specific images
-
-| Case | What to set |
-|---|---|
-| ISOHybrid prompt | `MACRUFUS_DEBUG_CHOICE=last` answers it with DD. |
-| Windows media | `MACRUFUS_DEBUG_WUE` picks the WUE options. For example, `0x6D`: bypass, no online account, no data collection, local account, regional settings. |
-| Windows To Go | Needs about 16 GB of real disk space. `--nosnap` keeps the first boot's writes in the image, so that you can check it afterwards. |
-| FAT32 with an `install.wim` over 4 GB | Needs `MACRUFUS_DEBUG_DUAL=1` (Alt-E). Rufus offers FAT32 for such an image only then (`IS_FAT32_COMPAT`, rufus.h). |
-| ReactOS | Needs `--usb usb-ehci --smp 1 --mem 1024`. |
-| `sb` mode | Needs a vars file with Microsoft's keys enrolled and Secure Boot on, passed in `SBVARS`. Make it once with virt-firmware (`pip install virt-firmware`), as shown below. |
-
-```sh
-virt-fw-vars --input $(brew --prefix qemu)/share/qemu/edk2-i386-vars.fd --output sbvars.fd \
-  --enroll-microsoft --microsoft-db all --microsoft-kek all --secure-boot
-```
-
-### Results of the last full run
-
-Rufus 4.16 port, December 2026. Every image was written through the GUI path.
-
-| Image | Settings | Boot | Result |
-|---|---|---|---|
-| Alpine 3.25 | MBR FAT32 / GPT FAT32 / DD / FAT32 on 64 GB | BIOS, UEFI | login prompt |
-| Alpine | NTFS (MBR, GPT) | BIOS, UEFI | Syslinux / UEFI:NTFS boot; Alpine's initramfs and GRUB cannot read NTFS (same with Rufus) |
-| Alpine | GPT FAT32 | UEFI Secure Boot | refused (unsigned loader): Secure Boot is enforced |
-| Debian 13 netinst | MBR, GPT, DD, NTFS MBR/GPT, persistence 2 GB | BIOS, UEFI | installer menu |
-| Debian 13 netinst | GPT FAT32 | UEFI Secure Boot | GRUB menu (shim chain) |
-| Debian 13 live | persistence, MBR/BIOS and GPT/UEFI | BIOS, UEFI | a file written before a reboot is still there |
-| TinyCore | MBR FAT32, DD, FAT32 on 64 GB | BIOS | desktop; NTFS is refused (Syslinux 4) as in Rufus |
-| ReactOS 0.4.16 | MBR FAT32 | BIOS | first setup page |
-| FreeDOS | MBR FAT32 | BIOS | `C:\>` with the keyboard layout set |
-| Non bootable | MBR FAT32 | BIOS | no boot code (as expected) |
-| Windows 11 x64 | GPT NTFS + UEFI:NTFS, WUE | UEFI, UEFI Secure Boot | Setup to the disk page, no "can't run" page; LabConfig keys in boot.wim, `$OEM$` unattend |
-| Windows 11 x64 | MBR NTFS, WUE | BIOS | Setup to the disk page |
-| Windows 11 x64 | Alt-E FAT32, split `install.swm`, WUE | BIOS, UEFI, UEFI Secure Boot | Setup to the disk page |
-| Windows 11 ARM64 | GPT NTFS + UEFI:NTFS, WUE | arm64 UEFI (HVF) | Setup to the disk page |
-| Windows To Go x64 (Windows 11 Home, 26300) | GPT NTFS, WUE defaults (bypass online account, internal drives offline) | UEFI, `usb-storage` | first boot (~40 min under TCG) to the OOBE region page; at Shift+F10: SanPolicy 4, `san` Offline Internal, a blank AHCI disk Offline, PortableOperatingSystem 1, BypassNRO 1 |
-| Windows To Go x64 | MBR NTFS (+ UEFI:NTFS), WUE defaults | BIOS, `usb-storage` | same: OOBE region page, the blank disk Offline; "I don't have internet" offered |
-| Windows To Go x64 | GPT NTFS, WUE `0x7C` (local account, no data collection, regional settings) | UEFI, `usb-storage` | region, keyboard, privacy and account pages skipped; network page ("I don't have internet"), then the desktop as the local account (administrator, Windows To Go notice); one transient "Why did my PC restart?" page on the first try, Next retried OOBE (a Windows/TCG timing issue: the answer file is Rufus' own) |

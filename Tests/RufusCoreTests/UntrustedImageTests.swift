@@ -403,6 +403,27 @@ final class JailTarget: ISOExtractTarget {
         }
     }
 
+    /// iso.c allow_overwrite_path (Rufus 0e4ef1b, after 4.16): an image with a real "[BOOT]" directory lists its
+    /// El-Torito boot image twice, as libcdio adds a virtual "[BOOT]" directory. The second "0-Boot-NoEmul.img"
+    /// replaces the first instead of ending the extraction; Rufus leaves it as preallocated (zeros).
+    @Test(.enabled(if: Fixture.mkisofs != nil)) func elToritoImageListedTwice() throws {
+        #expect(RufusISO.allowsOverwrite("/[BOOT]/0-Boot-NoEmul.img") && RufusISO.allowsOverwrite("/[boot]/0-boot-noemul.img"))
+        #expect(!RufusISO.allowsOverwrite("/[BOOT]/1-Boot-NoEmul.img") && !RufusISO.allowsOverwrite("/x/[BOOT]/0-Boot-NoEmul.img"))
+        let dir = try Fixture.scratch()
+        defer { Fixture.remove(dir) }
+        let boot = Data((0..<4096).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ 1) })
+        let files = ["boot.img": boot, "[BOOT]/readme.txt": Data("real directory".utf8), "zz.txt": Data("after".utf8)]
+        let iso = try Fixture.mkiso("eltorito", files, label: "ELTORITO",
+                                    extra: ["-R", "-J", "-b", "boot.img", "-no-emul-boot", "-c", "boot.cat"], in: dir)
+        let t = try JailTarget("eltorito")
+        let (ok, lines) = try extract(iso, into: t)
+        #expect(ok, "\(lines)")
+        #expect(!lines.contains { $0.contains("Unable to create file") })
+        let img = try #require(try t.readFile("[BOOT]/0-Boot-NoEmul.img"))
+        #expect(!img.isEmpty && img.allSatisfy { $0 == 0 })
+        #expect(try t.readFile("zz.txt") == Data("after".utf8))
+    }
+
     // DumpFatDir(): long file names from the efi.img, and directories that lead back to an ancestor
     @Test func efiImgNames() throws {
         let names = Crafted.names("fat_")

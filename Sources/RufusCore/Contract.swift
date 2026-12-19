@@ -68,7 +68,7 @@ public struct ImgReport: Codable, Sendable {
     public var rh8Derivative = false
     public var winpe: UInt16 = 0
     public var hasEFI: UInt16 = 0
-    public var hasSecurebootBootloader: UInt8 = 0
+    public var hasSecurebootBootloader: UInt16 = 0
     public var hasMD5sum: UInt8 = 0
     public var wininstIndex: UInt8 = 0
     public var hasSymlinks: UInt8 = 0
@@ -126,6 +126,8 @@ public struct ImgReport: Codable, Sendable {
     public var isDDBootable: Bool { isBootableImg > 0 }
     public var isDDOnly: Bool { isBootableImg > 0 && (!isISO || disableISO) }
     public var isEFIBootable: Bool { hasEFI != 0 }
+    /// IS_CA_2023_SIGNED(): a UEFI bootloader of the image is signed with a "CA 2023" certificate
+    public var isCA2023Signed: Bool { hasSecurebootBootloader & UInt16(SecureBootInfo.ca2023Signed) != 0 }
     public var isBIOSBootable: Bool { hasAnyBootmgr || hasSyslinux || hasWinPE || hasGrub || hasReactOS || hasKolibriOS }
     public var hasWinToGo: Bool { hasAnyBootmgr && isEFIBootable && hasWininst }
     public var hasPersistence: Bool { (hasSyslinux || hasGrub) && !(hasWindows || hasReactOS || hasKolibriOS) }
@@ -192,6 +194,7 @@ public struct FormatJob: Codable, Sendable {
     public var label = ""
     public var quickFormat = true
     public var badBlocksPassIndex: Int?          // nil = unchecked; 0..4 = IDC_NB_PASSES selection
+    public var badBlocksReportFormat: String?    // MSG_011 in the UI language, for the bad blocks log file
     public var oldBIOSFixes = false              // IDC_OLD_BIOS_FIXES
     public var uefiMediaValidation = false       // validate_md5sum
     public var extendedLabel = false             // IDC_EXTENDED_LABEL
@@ -239,6 +242,9 @@ public struct FormatJob: Codable, Sendable {
     public var archivePath: String?              // archive_path: extra files copied from a .zip after extraction
     public var appendSilent = false              // append_silent: " (SILENT)" label suffix for silent WUE media
     public var extVersion = 3                    // SETTING_USE_EXT_VERSION for the persistence partition (2…4)
+    // ReadSetting32(SETTING_USE_UDF_VERSION): the UDF revision FormatNativeVds() asks VDS for (0x0250 = 2.50), 0: default
+    public var udfVersion: Int?
+    public var usbDebug: Bool?                   // usb_debug (Alt-.): the uuprintf() lines of the extraction
     // Alt-P, ToggleEsp(): the ToggleEsp01…08 settings. Non-nil makes the job an ESP toggle and nothing else.
     public var espToggle: [String]?
     // MSG_020…MSG_025 of the selected language, for the SizeToHumanReadable(…, FALSE, …) log and status lines;
@@ -272,6 +278,7 @@ public struct HelperMessage: Codable, Sendable {
     public var processed: UInt64?
     public var total: UInt64?
     public var timeoutMs: Int?        // PrintStatusTimeout / PrintInfoDebug durations
+    public var debug: Bool?           // PrintInfoDebug(): the English text goes to the log too
     public var code: UInt32?
     public init(t: Kind) { self.t = t }
 }

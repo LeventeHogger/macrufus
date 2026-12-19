@@ -25,12 +25,25 @@ public enum Unattend {
     static let usernameInvalidChars = Set("/\\[]:;|=,+*?<>%@&\"")
     public static let bypassNames = ["BypassTPMCheck", "BypassSecureBootCheck", "BypassRAMCheck"]
 
+    /// parser.c trim(): removes leading and trailing white space. isspaceU() tests bytes, so only the ASCII white
+    /// space counts (tab to carriage return, and space); a no-break or ideographic space stays.
+    static func trim(_ s: String) -> String {
+        func isSpace(_ c: UInt8) -> Bool { c == 0x20 || (0x09...0x0D).contains(c) }
+        var b = Array(s.utf8)
+        while let l = b.last, isSpace(l) { b.removeLast() }
+        b.removeFirst(b.prefix(while: isSpace).count)
+        return String(decoding: b, as: UTF8.self)
+    }
+
     /// wue.c CreateUnattendXml(): trim(unattend_username), then nil when the name is not allowed (Rufus then
     /// ignores the option with a warning), "" when it is empty (ignored silently), otherwise the name with
     /// filter_chars(USERNAME_INVALID_CHARS, '_') applied.
     public static func sanitizeUsername(_ s: String) -> String? {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if unallowedAccountNames.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) { return nil }
+        let t = trim(s)
+        // stricmp() on the UTF-8 bytes (wue.c:348): only ASCII letters match in either case
+        func fold(_ x: String) -> [UInt8] { x.utf8.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 } }
+        let name = fold(t)
+        if unallowedAccountNames.contains(where: { fold($0) == name }) { return nil }
         return String(t.prefix(127).map { usernameInvalidChars.contains($0) ? "_" : $0 })
     }
 
@@ -300,7 +313,7 @@ public enum Unattend {
                     }
                 }
                 if flags.contains(.setUser) {
-                    let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let trimmed = trim(username)
                     if let u = sanitizeUsername(username), !u.isEmpty {
                         log("• Use '\(u)' for local account name")
                         if u != trimmed {

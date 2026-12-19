@@ -45,7 +45,7 @@ struct ExtFormatter {
                 clusterSize: UInt32, label: String, flags: FormatFlags) throws {
         let (name, note) = FormatExtFs.effectiveName(fs)
         if let note { e.log(note) }
-        e.info("MSG_222", [name])
+        e.infoDebug("MSG_222", [name])
         let progress = !flags.contains(.noProgress)
         var cFlags: UInt32 = 0
         if flags.contains(.quick) { cFlags |= UInt32(MR_EXT_FP_QUICK) }

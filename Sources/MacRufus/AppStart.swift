@@ -41,6 +41,7 @@ extension AppController {
     /// BootCheckThread (rufus.c:1501-2042), the checks that exist on macOS.
     func bootCheck(zero: Bool, fast: Bool, job out: inout FormatJob?) -> BootCheck {
         guard let d = currentDrive else { return .cancel }
+        var espAlreadyAsked = false     // rufus.c:1514
         var j = FormatJob(device: d.identity)
         j.allowVirtual = d.raw.isVHD   // a disk image the device list showed (Rufus lists VHDs)
         j.zeroDrive = zero; j.fastZeroing = fast
@@ -52,9 +53,12 @@ extension AppController {
         j.label = ui.label
         j.quickFormat = ui.quickFormat.checked
         j.badBlocksPassIndex = ui.badBlocks.checked ? ui.passesCombo.selected : nil
-        j.oldBIOSFixes = ui.oldBIOSFixes.checked && ui.oldBIOSFixes.enabled
-        j.uefiMediaValidation = ui.uefiValidation.checked && ui.uefiValidation.enabled
-        j.extendedLabel = ui.extendedLabel.checked && ui.extendedLabel.enabled
+        j.badBlocksReportFormat = loc.format(11)
+        // FormatThread reads the check state alone (format.c:1495, 1922; drive.c:2359): IDC_START has disabled the
+        // controls by now. Media validation is the validate_md5sum global (iso.c:1334).
+        j.oldBIOSFixes = ui.oldBIOSFixes.checked
+        j.uefiMediaValidation = ui.validateMD5sum
+        j.extendedLabel = ui.extendedLabel.checked
         // The combo's item data (IMOP_WIN_*), not its index: a .wim image only lists Windows To Go
         let isWinToGo = ui.imageOptions & RufusConst.imopWinToGoBit != 0
             && ui.imageOptionCombo.curData == ImageOption.winToGo.rawValue
@@ -64,6 +68,9 @@ extension AppController {
         j.forceLargeFAT32 = ui.forceLargeFAT32
         // ReadSetting32(SETTING_USE_EXT_VERSION) at format time (format.c:1778); the helper clamps it to 2…4
         j.extVersion = Int(settings.int32(RufusSettings.Key.useExtVersion))
+        // ReadSetting32(SETTING_USE_UDF_VERSION) at format time (format.c:518-519)
+        j.udfVersion = Int(settings.int32(RufusSettings.Key.useUdfVersion))
+        j.usbDebug = usbDebug
         j.enableNTFSCompression = enableNTFSCompression
         j.preserveTimestamps = preserveTimestamps
         j.useRufusMBR = useRufusMBR
@@ -121,11 +128,11 @@ extension AppController {
                     choices.append(loc.msg(277, .s(dd)))
                     let r = selection(title: loc.msg(274, "ISOHybrid"), text: loc.msg(275, .s(iso), .s(dd), .s(iso), .s(dd)), choices: choices)
                     if r < 0 { return .cancel }
-                    if esp { j.writeAsESP = r & 2 != 0; j.writeAsImage = r & 4 != 0; espAsked = true }
+                    if esp { j.writeAsESP = r & 2 != 0; j.writeAsImage = r & 4 != 0; espAlreadyAsked = true }
                     else { j.writeAsImage = r & 2 != 0 }
                 }
             }
-            if j.writeAsImage { uprintf("Image mode: DD"); return .proceed }
+            if j.writeAsImage { return .proceed }
             if isWinToGo {
                 if j.fileSystem != .ntfs {
                     // Windows To Go only works for NTFS
@@ -158,20 +165,19 @@ extension AppController {
             if img.hasBootmgrEFI && img.winVersion.major >= 10 && j.imageOption != .winToGo {
                 if img.hasPantherUnattend {
                     uprintf("NOTICE: A '/sources/$OEM$/$$/Panther/unattend.xml' was detected on the ISO.")
-                    uprintf("As a result, the 'Windows User Experience' dialog will not be displayed.")
+                    uprintf("As a result, the 'Windows User Experience dialog' will not be displayed.")
                 } else {
                     guard wue(img: img, job: &j) else { return .cancel }
                 }
             }
-            if !espAsked && img.projectedSize < RufusConst.maxISOToESPSize && img.hasRegularEFI && j.partitionStyle == .gpt && j.fileSystem.isFAT {
+            if !espAlreadyAsked && img.projectedSize < RufusConst.maxISOToESPSize && img.hasRegularEFI && j.partitionStyle == .gpt && j.fileSystem.isFAT {
                 let r = selection(title: loc.msg(274, "ESP"), text: loc.msg(310), choices: [loc.msg(276, .s(loc.msg(36))), loc.msg(277, "ISO → ESP")])
                 if r < 0 { return .cancel }
                 j.writeAsESP = r & 2 != 0
             }
-            espAsked = false
         }
         // Syslinux / GRUB / Grub4DOS / MS-DOS downloads (BootCheckThread's download section)
-        switch BootDownloads.check(job: j, downloadDir: downloadDir, ui: BootCheckBridge(self)) {
+        switch BootDownloads.check(job: j, downloadDir: downloadDir, sizeCheck: sizeCheck, ui: BootCheckBridge(self)) {
         case .proceed: return .proceed
         case .cancel: return .cancel
         case .downloadError: return .downloadError
@@ -215,7 +221,7 @@ extension AppController {
         var editions: [(String, Int)] = []
         if win11, let silent = rows.firstIndex(where: { $0.bit == 0x0800 }) {
             o.editionIndex = silent + 1
-            editions = img.wimImages.map { ($0.displayName.isEmpty ? ($0.name.isEmpty ? "Unknown Windows Version" : $0.name) : $0.displayName, $0.index) }
+            editions = getEditions(img: img, job: &j)      // stdlg.c:954-955
             o.editions = editions
             o.editionSelected = 1                // quirk: unattend_edition_index starts at 1 (second row)
             o.silentRows = (o.usernameIndex, (rows.firstIndex { $0.bit == 0x0020 } ?? 0) + 1,
@@ -249,13 +255,59 @@ extension AppController {
         j.unattendFlags = flags
         j.appendSilent = flags & WUE.silentInstall.rawValue != 0   // append_silent (rufus.c:1768)
         let username = d.usernameField?.stringValue ?? ""
-        if let p = d.editionCombo, p.indexOfSelectedItem >= 0, p.indexOfSelectedItem < editions.count { j.wimIndex = editions[p.indexOfSelectedItem].1 }
+        // ComboBox_GetCurItemData() (stdlg.c:1136): CB_ERR (-1) when nothing is selected, as with a single edition
+        if let p = d.editionCombo {
+            let sel = p.indexOfSelectedItem
+            j.wimIndex = sel >= 0 && sel < editions.count ? editions[sel].1 : -1
+        }
         let imagePath = j.imagePath ?? ""
         j.unattendXML = Unattend.create(arch: Unattend.efiArch(img.hasEFI), flags: WUE(rawValue: flags), username: username,
                                         editionIndex: j.wimIndex,
                                         uiLanguage: { Unattend.uiLanguage(imagePath: imagePath, log: { [weak self] in self?.uprintf($0) }) },
                                         locale: LocaleDetector.current(), log: { [weak self] in self?.uprintf($0) })
         return true
+    }
+
+    /// wue.c GetEditions(): the editions of the install image, as (name, INDEX), after asking which install image to
+    /// use when there are several. Empty on error or when the user cancelled.
+    func getEditions(img: ImgReport, job j: inout FormatJob) -> [(String, Int)] {
+        guard let path = j.imagePath else { return [] }
+        func log2(_ v: Int) -> Int { v <= 0 ? -2 : Int.bitWidth - 1 - v.leadingZeroBitCount }
+        // If we have multiple windows install images, ask the user the one to use
+        var wininst = j.wininstSelection
+        if img.wininstIndex > 1 {
+            let choices = img.wininstPath.prefix(Int(img.wininstIndex)).map { String($0.dropFirst(2)) }
+            wininst = log2(selection(title: loc.msg(130), text: loc.msg(131), choices: choices))
+            if wininst < 0 { return [] }
+            if wininst >= 4 { wininst = 0 }        // MAX_WININST
+        }
+        j.wininstSelection = wininst
+        guard img.isWindowsImg || wininst < img.wininstPath.count else { return [] }
+        let res = img.isWindowsImg ? WimReader.info(path: path)
+            : WimReader.info(image: path, path: "/" + String(img.wininstPath[wininst].dropFirst(3)), mask: ISOExtension.all)
+        let xml: WimXML
+        switch res {
+        case .failure(let e): uprintf("Could not open WIM: \(e.code)"); return []
+        case .success(let w):
+            guard let x = WimXML(w.xml) else { uprintf("Could not parse WIM XML"); return [] }
+            xml = x
+        }
+        // MacRufus deviation: there is no host Windows edition to match (GetEditionName()), so the preselected
+        // edition stays unattend_edition_index's initial value
+        var nonStandard = false
+        var out: [(String, Int)] = []
+        for (n, i) in xml.images.enumerated() {
+            // Some people are apparently creating *unofficial* Windows ISOs that don't have DISPLAYNAME elements.
+            // If we are parsing such an ISO, try to fall back to using DESCRIPTION.
+            if let s = i.displayName { out.append((s, i.index)); continue }
+            if let s = i.description { out.append((s, i.index)) } else {
+                uprintf("WARNING: Could not find a description for image index \(n + 1)")
+                out.append(("Unknown Windows Version", i.index))
+            }
+            nonStandard = true
+        }
+        if nonStandard { uprintf("WARNING: Nonstandard Windows image (missing <DISPLAYNAME> entries)") }
+        return out
     }
 
     /// wue.c SetWinToGoIndex(): which install image (several install.wim) and which edition to apply. Returns the
@@ -371,7 +423,9 @@ extension AppController {
         j.appendSilent = flags & WUE.silentInstall.rawValue != 0   // append_silent (rufus.c:1768)
         let username = d.usernameField?.stringValue ?? ""
         let imagePath = j.imagePath ?? ""
-        j.unattendXML = Unattend.create(arch: Unattend.efiArch(img.hasEFI), flags: WUE(rawValue: flags), username: username,
+        // CreateUnattendXml(arch, i | UNATTEND_WINDOWS_TO_GO) (rufus.c:1682): the flags are never 0, so the answer
+        // file exists even when no option is selected
+        j.unattendXML = Unattend.create(arch: Unattend.efiArch(img.hasEFI), flags: WUE(rawValue: flags | 0x10000), username: username,
                                         editionIndex: j.winToGoIndex,
                                         uiLanguage: { Unattend.uiLanguage(imagePath: imagePath, log: { [weak self] in self?.uprintf($0) }) },
                                         locale: LocaleDetector.current(), log: { [weak self] in self?.uprintf($0) })
@@ -414,7 +468,7 @@ extension AppController {
         printStatus(loc.msg(278))
         printStatus(loc.msg(142))
         if notify([.okCancel, .iconWarning], "Rufus", loc.msg(3, .s(devText))) != WinID.ok.rawValue || cancelRequested { abortedStart(.cancel); return }
-        if d.raw.partitions.count > 1 {     // rufus.c:3134, zeroing included
+        if d.raw.partitions.filter(\.counted).count > 1 {     // rufus.c:3134, zeroing included
             if notify([.okCancel, .iconWarning], loc.msg(94), loc.msg(93)) != WinID.ok.rawValue { abortedStart(.cancel); return }
         }
         if !job.zeroDrive && job.bootType != .nonBootable && d.raw.blockSize != 512 {
@@ -494,7 +548,10 @@ extension AppController {
             printStatus(s, timeoutMs: m.timeoutMs ?? 0)
         case .info:
             lastInfoID = nil; lastInfoMsg = nil
-            win.progress.text = m.id.map { loc.render(id: $0, args: m.args ?? []) } ?? (m.msg ?? "")
+            let text = m.id.map { loc.render(id: $0, args: m.args ?? []) } ?? (m.msg ?? "")
+            // PrintInfo(3500, …) is shown for that long (badblocks.c:343); a PrintInfo(0, …) waits behind it
+            if let ms = m.timeoutMs, ms > 0 { printInfo(text, timeoutMs: ms) } else { printInfo(text) }
+            if m.debug == true, let id = m.id { uprintf(loc.renderEnglish(id: id, args: m.args ?? [])) }
         case .progress:
             if let op = m.op, let v = slots.update(op: op, percent: Float(m.percent ?? -1)) { win.progress.value = Double(v) }
             updateDock()
@@ -720,17 +777,25 @@ extension AppController {
             completed(RufusError.rufus(RufusError.cancelled), message: nil)
             return
         }
-        sel = pop.indexOfSelectedItem
-        if let i = types.firstIndex(where: { $0.0 == u.pathExtension.lowercased() }) { sel = i }
-        settings.set(RufusSettings.Key.preferredSaveImageType, types[sel].0)
+        // The type is the last extension of img_ext that the path contains (vhd.c:634-642)
+        var i = types.count
+        while i > 0 && !u.path.contains("." + types[i - 1].0) { i -= 1 }
+        if i == 0 {
+            uprintf("WARNING: Can not determine image type from extension - Saving to uncompressed VHD.")
+            sel = 0
+        } else {
+            sel = i - 1
+            settings.set(RufusSettings.Key.preferredSaveImageType, types[sel].0)
+        }
         var j = FormatJob(device: d.identity)
         j.allowVirtual = d.raw.isVHD   // a disk image the device list showed (Rufus lists VHDs)
         j.saveImagePath = u.path
         j.saveImageType = types[sel].2
         j.label = d.label   // FfuSaveImageThread: /Name:"<GetDriveLabel()>"
         j.ownerUID = getuid(); j.ownerGID = getgid()
-        slots = ProgressSlots(ProgressInit())
-        uprintf("Saving drive to \(u.path)")
+        var pi = ProgressInit()
+        pi.onlyFormat = true      // InitProgress(TRUE) (vhd.c:691)
+        slots = ProgressSlots(pi)
         run(j, kind: .save)
     }
 

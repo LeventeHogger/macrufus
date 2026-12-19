@@ -167,6 +167,18 @@ final class MountedVolumeWriter: VolumeWriter {
         return p
     }
 
+    /// stdio.c ValidateVolumeGUID(): the file resides on the target volume. Rufus compares the volume GUID of the
+    /// handle's final path with the target's; here the file's file system must be the one mounted from the device
+    /// (and not the mount point's own, should the volume have gone). Any issue is a failure.
+    private func validateVolume(_ fd: Int32) -> Bool {
+        var sfs = statfs()
+        guard fstatfs(fd, &sfs) == 0 else { return false }
+        let from = withUnsafePointer(to: &sfs.f_mntfromname) {
+            $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+        }
+        return from.hasSuffix("/" + bsdName)
+    }
+
     private func note(_ rel: String) {
         var r = rel.lowercased()
         while !r.isEmpty {
@@ -188,6 +200,11 @@ final class MountedVolumeWriter: VolumeWriter {
         if !parent.isEmpty { try makeDirectory(parent) }
         let fd = try VolumeCleanup.locked { open(try path(rel), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o644) }
         guard fd >= 0 else { throw IOErr.errno("open \(rel)") }
+        // Double check that the files we create are on our expected target volume (stdio.c:805-809)
+        guard validateVolume(fd) else {
+            Foundation.close(fd)
+            throw IOErr("\(rel): not on the target volume")
+        }
         note(rel)
         return PosixFileSink(fd: fd, name: rel, size: size)
     }

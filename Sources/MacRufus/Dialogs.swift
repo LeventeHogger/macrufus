@@ -200,7 +200,7 @@ final class NotificationDialog: RufusDialog {
         case .ok:
             btn("IDNO", "OK", .ok, def: true)
         case .abortRetryIgnore:
-            let ari = MacRufusStrings.abortRetryIgnore[loc.locale.code] ?? ("&Abort", "&Retry", "&Ignore")
+            let ari = MacRufusStrings.abortRetryIgnoreLabels()
             btn("IDABORT", ari.0, .abort); btn("IDYES", ari.1, .retry); btn("IDNO", ari.2, .ignore, def: true)
         case .close:
             btn("IDNO", loc.msg(6), .no, def: true)

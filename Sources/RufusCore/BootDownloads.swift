@@ -170,7 +170,7 @@ public enum BootDownloads {
     /// The BootCheckThread() branches that download boot files (from "If the selected target doesn't include BIOS,
     /// skip file downloads" to the Grub4DOS branch), plus the MS-DOS 64 KB cluster check that sits in the same branch.
     /// The image checks before it (size, revoked bootloaders, WUE, ISO→ESP) are the GUI's (AppStart.swift bootCheck).
-    public static func check(job: FormatJob, downloadDir: String, ui: BootCheckUI) -> BootCheckResult {
+    public static func check(job: FormatJob, downloadDir: String, sizeCheck: Bool = true, ui: BootCheckUI) -> BootCheckResult {
         let fm = FileManager.default
         let log = { (s: String) in ui.log(s) }
         func signed(_ rel: String) -> Data? { RufusSignature.readSignedFile(downloadDir + "/" + rel, log: log) }
@@ -284,7 +284,8 @@ public enum BootDownloads {
                         for (k, ext) in ["sys", "bss"].enumerated() {
                             let hasExt = !r.slVersionExt.isEmpty
                             var (len, status) = downloadSigned("\(filesURL)/\(rels[k])", to: rels[k], promptOnError: !hasExt)
-                            if len == 0 && status == 404 && hasExt {
+                            // DownloadStatus stays 404 when no request was answered at all (net.c:202)
+                            if len == 0 && (status == 404 || status == 0) && hasExt {
                                 // Couldn't locate the file on the server => try to download without the version extra
                                 log("Extended version was not found, trying main version...")
                                 let main = "syslinux-\(r.slVersionStr)/ldlinux.\(ext)"
@@ -325,7 +326,7 @@ public enum BootDownloads {
                 if a == "yes" && downloadSigned("\(filesURL)/\(rel)", to: rel, promptOnError: true).len == 0 { return .downloadError }
             }
         case .msdos:
-            if job.clusterSize >= 65536 {
+            if sizeCheck && job.clusterSize >= 65536 {      // rufus.c:1991
                 // MS-DOS cannot boot from a drive using a 64 kilobytes Cluster size
                 _ = ui.notification(buttons: "ok", icon: "error", titleID: "MSG_111", titleArgs: [], textID: "MSG_110", textArgs: [])
                 return .cancel

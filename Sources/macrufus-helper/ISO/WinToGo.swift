@@ -124,7 +124,8 @@ struct WinToGo {
             }
         }
         try os.finish()
-        if let f = bootFailure { throw f }
+        // "Try to continue... but report a failure" (wue.c:1082-1086): SetupWinToGo() still returns TRUE
+        if let f = bootFailure { ctx.errorStatus = f.status }
         // FormatThread carries on with the Windows volume open (ApplyWindowsCustomization)
         try fs.openVolume(ctx, device: ctx.mainDevice, fs: .ntfs)
     }

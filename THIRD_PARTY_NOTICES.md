@@ -21,8 +21,8 @@ source tree. MacRufus vendors it with minimal, marked changes.
 | Copyright | © 2011-2026 Pete Batard and the Rufus contributors |
 | License | GPL v3 or later |
 
-MacRufus' Swift code is a port of the Rufus 4.16 sources (`src/*.c`). These files are taken from Rufus
-unchanged:
+MacRufus' Swift code is a port of the Rufus 4.16 sources (`src/*.c`) and of the fixes made to them after that
+release, up to commit `067e3d382aac96a122e6d7890faea751a982d010`. These files are taken from Rufus unchanged:
 
 | Path | Rufus source |
 |---|---|

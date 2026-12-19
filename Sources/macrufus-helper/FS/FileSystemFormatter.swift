@@ -29,6 +29,8 @@ struct FileSystemFormatter {
     var enableFileIndexing = false
     /// use_vds (Alt-V): FormatNativeVds() instead of FormatNative()
     var useVDS = false
+    /// ReadSetting32(SETTING_USE_UDF_VERSION), FormatNativeVds()'s usFsVersion for UDF
+    var udfVersion = 0
     /// SelectedDrive.MediaType == FixedMedia, FormatEx()'s media type
     var fixedMedia = false
     /// WritePBR() for FormatLargeFAT32() unless FP_NO_BOOT ("Must do it here, as have issues when trying to
@@ -52,7 +54,7 @@ struct FileSystemFormatter {
                                           fs: fs, clusterSize: clusterSize, label: label, flags: flags)
         } else {
             try NativeFormatter(e: e, diskSize: diskSize, enableFileIndexing: enableFileIndexing, useVDS: useVDS,
-                            fixedMedia: fixedMedia).format(
+                            udfVersion: udfVersion, fixedMedia: fixedMedia).format(
                 device: partitionDevice, offset: offset, size: size, sectorSize: sectorSize, fs: fs,
                 clusterSize: clusterSize, label: label, flags: flags)
         }

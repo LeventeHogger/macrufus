@@ -82,7 +82,14 @@ import Testing
 
     @Test func usernames() {
         #expect(Unattend.sanitizeUsername("rendszergazda") == nil)
+        // stricmp() folds ASCII letters only
+        #expect(Unattend.sanitizeUsername("ADMINISTRATOR") == nil && Unattend.sanitizeUsername("administratör") == nil)
+        #expect(Unattend.sanitizeUsername("ADMINISTRATÖR") == "ADMINISTRATÖR")
         #expect(Unattend.sanitizeUsername("  User ") == "User")
+        // parser.c trim() removes the ASCII white space only (isspaceU() on bytes)
+        #expect(Unattend.sanitizeUsername("\t\r\n User\u{0B}\u{0C} ") == "User")
+        #expect(Unattend.sanitizeUsername(" \u{00A0}User\u{3000} ") == "\u{00A0}User\u{3000}")
+        #expect(Unattend.sanitizeUsername("   ") == "")
         #expect(Unattend.sanitizeUsername("") == "")
         #expect(Unattend.sanitizeUsername("a:b") == "a_b")
     }
@@ -220,6 +227,31 @@ func writeSampleUnattend() throws {
         #expect(sanitizedFATLabel("Ő.Ű", diskSize: 7_900_000_000, log: { lines.append($0) }) == "7_4 GB")
         #expect(sanitizedFATLabel("WIN_11", diskSize: 7_900_000_000, log: { lines.append($0) }) == "WIN_11")
         #expect(lines == ["FAT label is mostly underscores. Using '7_4 GB' label instead."])
+    }
+
+    /// ToValidLabel() works on the first MAX_LABEL_SIZE (32) UTF-16 units of the label (Rufus f8f810e, after 4.16)
+    @Test func validLabelSize() {
+        // 30 unauthorized characters, then "ABC": only "AB" is within the first 32 units
+        #expect(sanitizedFATLabel(String(repeating: "*", count: 30) + "ABC") == "AB")
+        #expect(sanitizedFATLabel(String(repeating: "?", count: 32) + "ABC") == "")
+        #expect(sanitizedNTFSLabel(String(repeating: "a", count: 31) + ".b") == String(repeating: "a", count: 31) + "_")
+        // A surrogate pair is not cut in half: 31 units and a pair make 31
+        #expect(sanitizedNTFSLabel(String(repeating: "a", count: 31) + "😀") == String(repeating: "a", count: 31))
+        #expect(sanitizedNTFSLabel(String(repeating: "a", count: 30) + "😀") == String(repeating: "a", count: 30) + "😀")
+        // A one character label gets the whole size label ("é" used to give "7_")
+        #expect(sanitizedFATLabel("é", diskSize: 7_900_000_000) == "7_4 GB")
+    }
+
+    /// FormatThread()'s label buffer: 96 UTF-16 units from the edit control, 96 bytes of UTF-8, " (SILENT)" as it fits
+    @Test func formatThreadLabelBuffer() {
+        #expect(RufusConst.maxLabelSize == 32 && RufusConst.labelBufferSize == 97)
+        #expect(formatThreadLabel("Win 11", appendSilent: false) == "Win 11")
+        #expect(formatThreadLabel("Win 11", appendSilent: true) == "Win 11 (SILENT)")
+        #expect(formatThreadLabel("Win 11 (SILENT)", appendSilent: true) == "Win 11 (SILENT)")
+        #expect(formatThreadLabel(String(repeating: "a", count: 200), appendSilent: false).utf8.count == 96)
+        #expect(formatThreadLabel(String(repeating: "a", count: 90), appendSilent: true) == String(repeating: "a", count: 90) + " (SILE")
+        // Three bytes a character: 32 characters fill the buffer, the 33rd does not fit and is not cut in half
+        #expect(formatThreadLabel(String(repeating: "中", count: 40), appendSilent: false) == String(repeating: "中", count: 32))
     }
     @Test func sizes() {
         #expect(rufusSize(16 * GB, fakeUnits: true) == "17 GB")

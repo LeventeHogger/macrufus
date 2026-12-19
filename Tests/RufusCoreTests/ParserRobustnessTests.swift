@@ -173,6 +173,78 @@ struct SeededRandom: RandomNumberGenerator {
         #expect(pe2.findResourceRva(Array("SVN".utf16), root: root, dir: root, found: &found) == nil)
     }
 
+    /// FindResourceRva(): a directory entry that points at the root or outside the image ends the search of its level,
+    /// also when a later entry would match (Rufus 067e3d3, after 4.16)
+    @Test func peResourceBounds() throws {
+        // root: id entry 1 → directory `first`, id entry 2 → data entry at 0x30 (rva 0x1070, 4 bytes)
+        func rsrc(first: UInt32) -> [UInt8] {
+            var r = [UInt8](repeating: 0, count: 0x80)
+            r[14] = 2
+            Self.put32(&r, 16, 1); Self.put32(&r, 20, 0x8000_0000 | first)
+            Self.put32(&r, 24, 2); Self.put32(&r, 28, 0x30)
+            Self.put32(&r, 0x30, 0x1070); Self.put32(&r, 0x34, 4)
+            return r
+        }
+        func search(_ first: UInt32) throws -> UInt32? {
+            let pe = try #require(SecureBootInfo.PE(Self.pe(rsrc: rsrc(first: first))))
+            let root = try #require(pe.rvaToPhysical(0x1000))
+            var found = true        // the name is already matched: the first data entry is the answer
+            return pe.findResourceRva(Array("SVN".utf16), root: root, dir: root, found: &found)?.0
+        }
+        #expect(try search(0x50) == 0x1070)            // an empty directory inside the image: the search goes on
+        #expect(try search(0) == nil)                  // the root itself
+        #expect(try search(0x10_0000) == nil)          // outside the image
+    }
+
+    /// PE256Buffer(): a section whose data is not inside the image has no hash (Rufus 067e3d3, after 4.16)
+    @Test func pe256Bounds() throws {
+        var b = Self.pe(rsrc: [UInt8](repeating: 0xAA, count: 0x400))
+        b[0x40 + 20] = 240                             // SizeOfOptionalHeader
+        b[0x40 + 24] = 0x0B; b[0x40 + 25] = 0x02       // PE32+
+        Self.put32(&b, 0x40 + 24 + 36, 0x200)          // FileAlignment
+        Self.put32(&b, 0x40 + 24 + 60, 0x200)          // SizeOfHeaders
+        Self.put32(&b, 0x40 + 24 + 108, 16)            // NumberOfRvaAndSizes
+        #expect(SecureBootInfo.pe256(b) != nil)
+        let s = 0x40 + 264
+        var out = b
+        Self.put32(&out, s + 20, UInt32(b.count))      // PointerToRawData at the end of the file
+        #expect(SecureBootInfo.pe256(out) == nil)
+        out = b
+        Self.put32(&out, s + 16, 0x10_0000)            // SizeOfRawData larger than the file
+        #expect(SecureBootInfo.pe256(out) == nil)
+    }
+
+    /// IsBootloaderRevoked(): the first "CA 2023" of the issuer's name must end it (Rufus 2d7ab23, after 4.16)
+    @Test func ca2023Names() {
+        for n in ["Windows UEFI CA 2023", "Microsoft UEFI CA 2023", "Microsoft Option ROM UEFI CA 2023", "CA 2023"] {
+            #expect(SecureBootInfo.isCA2023Name(n), "\(n)")
+        }
+        for n in ["Microsoft Corporation UEFI CA 2011", "Microsoft Windows Production PCA 2011", "CA 2023 CA 2023",
+                  "UEFI CA 20231", "A 2023", ""] {
+            #expect(!SecureBootInfo.isCA2023Name(n), "\(n)")
+        }
+    }
+
+    /// DisplayISOProps(): "Uses: UEFI", with the Secure Boot CA of the bootloaders (Rufus 2d7ab23, after 4.16)
+    @Test func usesUEFILine() {
+        func line(_ set: (inout ImgReport) -> Void) -> String? {
+            var r = ImgReport(), lines: [String] = []
+            set(&r)
+            RufusImageScan.displayISOProps(r, size: .english) { lines.append($0) }
+            return lines.first { $0.hasPrefix("  Uses: UEFI") || $0.hasPrefix("  Uses: EFI") }
+        }
+        #expect(line { $0.hasEFI = 0x08 } == "  Uses: UEFI ")
+        #expect(line { $0.hasEFI = 0x08; $0.hasSecurebootBootloader = 1 } == "  Uses: UEFI with Secure Boot (CA 2011)")
+        #expect(line { $0.hasEFI = 0x08; $0.hasSecurebootBootloader = 0x101 } == "  Uses: UEFI with Secure Boot (CA 2023)")
+        #expect(line { $0.hasEFI = 0x08; $0.hasSecurebootBootloader = 0x100 } == "  Uses: UEFI with Secure Boot (CA 2023)")
+        #expect(line { $0.hasEFI = 1; $0.wininstIndex = 1; $0.wininstPath = ["?:/sources/install.wim"]; $0.hasSecurebootBootloader = 1 }
+                == "  Uses: UEFI (win7_x64)")
+        #expect(line { $0.hasEFI = 0x80; $0.efiImgPath = "/boot/efi.img" } == "  Uses: EFI (through '/boot/efi.img')")
+        // The revocation alert ignores the CA 2023 bit
+        var r = ImgReport(); r.hasSecurebootBootloader = 0x101
+        #expect(r.revokedBootloaderAlert == nil && r.isCA2023Signed)
+    }
+
     @Test func peResourceFuzz() throws {
         // type 10 (RCDATA) → name "SVN" → language 0x409 → 4 bytes of data, as a linker writes it
         var r = [UInt8](repeating: 0, count: 0x80)

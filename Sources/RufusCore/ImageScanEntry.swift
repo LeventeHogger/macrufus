@@ -46,6 +46,7 @@ public enum RufusImageScan {
         progress(0)
         // ExtractISO(image_path, "", TRUE)
         let iso = RufusISO(imagePath: path)
+        iso.usbDebug = options.usbDebug
         iso.enableJoliet = options.enableJoliet
         iso.enableRockRidge = options.enableRockRidge
         iso.enableISO = options.enableISO
@@ -70,13 +71,16 @@ public enum RufusImageScan {
         }
 
         if r.isWindowsImg {
-            if let arch = windowsImageBootmgrArch(path), arch != 0 {
-                uprintf("  Image contains a\(arch == 6 ? "" : "n") \(archName[Int(arch)]) EFI boot manager")
-                r.hasEFI = 1 | UInt16(1) << UInt16(arch)
-                r.hasBootmgrEFI = true
-                r.wininstIndex = 1
-            } else {
-                uprintf("  Image does not contain an EFI boot manager")
+            // The line about a missing boot manager is for a file that was extracted (rufus.c:1379-1390)
+            if let arch = windowsImageBootmgrArch(path) {
+                if arch != 0 {
+                    uprintf("  Image contains a\(arch == 6 ? "" : "n") \(archName[Int(arch)]) EFI boot manager")
+                    r.hasEFI = 1 | UInt16(1) << UInt16(arch)
+                    r.hasBootmgrEFI = true
+                    r.wininstIndex = 1
+                } else {
+                    uprintf("  Image does not contain an EFI boot manager")
+                }
             }
             var v = ""
             if r.winVersion.major != 0 {
@@ -129,15 +133,9 @@ public enum RufusImageScan {
         defer { try? fh.close() }
         var bootable: Int8 = isCompressedBootableImage(path, &r, ignoreBootMarker: ignoreBootMarker, log: log) != 0 ? 1 : 0
         if r.compressionType == Bled.none {
-            // AnalyzeMBR(handle, "  Image", FALSE): is_br() = 0x55AA boot marker
-            let mbr = (try? fh.read(upToCount: 512)) ?? Data()
-            if mbr.count == 512 && mbr[510] == 0x55 && mbr[511] == 0xAA {
-                log("  Image has a Boot Marker")
-                bootable = 1
-            } else {
-                log("  Image does not have a Boot Marker")
-                bootable = ignoreBootMarker ? 2 : 0
-            }
+            // AnalyzeMBR(handle, "  Image", FALSE) (vhd.c:184)
+            bootable = RufusMBRAnalysis.analyze(fd: fh.fileDescriptor, sectorSize: 512, targetName: "  Image", log: log)
+                ? 1 : (ignoreBootMarker ? 2 : 0)
         }
         guard let size = try? fh.seekToEnd() else {
             log("  Could not get image size")
@@ -240,7 +238,7 @@ public enum RufusImageScan {
         switch peMachine(d) {
         case 0x014C: return 1
         case 0x8664: return 2
-        case 0x01C0, 0x01C2, 0x01C4: return 3
+        case 0x01C0: return 3        // IMAGE_FILE_MACHINE_ARM alone (rufus.c:1181-1203)
         case 0xAA64: return 4
         case 0x0200: return 5
         case 0x5064: return 6
@@ -292,7 +290,10 @@ public enum RufusImageScan {
         if r.hasEFI == 0x80 {
             log("  Uses: EFI (through '\(r.efiImgPath)')")
         } else if r.hasEFI != 0 {
-            log("  Uses: EFI \(r.hasWin7EFI ? "(win7_x64)" : "")")
+            // rufus.c:1128-1130
+            let secureBoot = r.hasSecurebootBootloader == 0 ? ""
+                : (r.isCA2023Signed ? "with Secure Boot (CA 2023)" : "with Secure Boot (CA 2011)")
+            log("  Uses: UEFI \(r.hasWin7EFI ? "(win7_x64)" : secureBoot)")
         }
         if r.hasAnyBootmgr {
             log("  Uses: Bootmgr (\(r.hasBootmgr ? (r.hasBootmgrEFI ? "BIOS and UEFI" : "BIOS only") : "UEFI only"))")

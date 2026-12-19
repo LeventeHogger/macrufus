@@ -68,6 +68,8 @@ struct DriveWriter {
             } else if let cmp {
                 try e.checkCancel()
                 let r = pread(dev.fd, cmp.baseAddress!, size, off_t(wb))
+                // MacRufus deviation: this is a failure. Rufus leaves ErrorStatus alone here (format.c:1229-1233), so
+                // a drive that could not be read ends as a success.
                 guard r == size else {
                     e.log("\nRead error: Could not read data for fast zeroing comparison - \(String(cString: strerror(errno)))")
                     throw RufusFailure(RufusError.rufus(RufusError.readFault), "read")
@@ -204,6 +206,8 @@ struct DriveWriter {
             wb = nextOff
             cur = next; n = nextN; g = g2
         }
+        // The loop updates the progress once more before it ends (format.c:1359-1364)
+        lp.update(wb, target)
         e.progressInfo(.format, "MSG_261", target, target, force: true)
         e.logRaw("\n")
     }
@@ -222,8 +226,7 @@ struct DriveWriter {
             // update_progress(): a negative value announces the total
             if n < 0 { total = UInt64(-n); e.progressInfo(.format, "MSG_261", 0, total); lp.update(0, total) }
             else { e.progressInfo(.format, "MSG_261", UInt64(n), total); lp.update(UInt64(n), total) }
-        }, isCancelled: { e.cancelled }, log: { e.log($0) })
-        e.logRaw("\n")
+        }, isCancelled: { e.cancelled }, log: { e.log($0) }, finished: { e.logRaw("\n") })
         try e.checkCancel()
         if r < 0 {
             e.log("Could not write compressed image: \(r)")
