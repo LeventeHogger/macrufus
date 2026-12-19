@@ -1,10 +1,41 @@
 # MacRufus version file, in the format of Rufus' rufus.ver (parser.c parse_update)
-version = 4.16.1
+version = 4.16.2
 platform_min = 14.0
-download_url = https://github.com/LeventeHogger/macrufus/releases/download/v4.16-1/MacRufus-4.16-1.dmg
-download_url_universal = https://github.com/LeventeHogger/macrufus/releases/download/v4.16-1/MacRufus-4.16-1.dmg
+download_url = https://github.com/LeventeHogger/macrufus/releases/download/v4.16-2/MacRufus-4.16-2.dmg
+download_url_universal = https://github.com/LeventeHogger/macrufus/releases/download/v4.16-2/MacRufus-4.16-2.dmg
 release_notes = {\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}
-\viewkind4\uc1\pard\sa80\fs16\b Changes for MacRufus 4.16-1 (based on Rufus 4.16, build 2445):\b0\par
-\pard\sa20\fi-180\li180\tx180\'95\tab Versions now name the Rufus release they are based on (4.16-1). The release files are MacRufus-4.16-1.dmg (universal), MacRufus-4.16-1_arm64.dmg and MacRufus-4.16-1_x64.dmg.\par
-\'95\tab Updating md5sum.txt matches a file's whole path. Before, /setup.exe could match the line of /setup.exe.mui or /sources/setup.exe, so the wrong checksum was replaced and the media check reported a false failure. This is a fix from Rufus after 4.16 (c070e5a).\par
+\viewkind4\uc1\pard\sa80\fs16\b Changes for MacRufus 4.16-2 (based on Rufus 4.16, build 2445):\b0\par
+\pard\sa20\fi-180\li180\tx180\'95\tab The log names the boot record of a drive and of a disk image, such as "Drive has a Windows 7 Master Boot Record". Before, it only said whether a boot marker was present.\par
+\'95\tab The log lists the drives that were found and why a drive was left out, as Rufus does. It also describes the selected drive.\par
+\'95\tab The IgnoreUsb01 to IgnoreUsb08 settings hide a drive by its VID:PID.\par
+\'95\tab With several Windows install images in one ISO, the Windows User Experience dialog asks which one to use before it lists the editions.\par
+\'95\tab The log shows the English text of each step of an operation, as Rufus does.\par
+\'95\tab Option+R deletes the stored settings.\par
+\'95\tab Volume labels can be up to 32 characters long for every file system, and a longer label of an image is cut the way Rufus cuts it. From Rufus after 4.16.\par
+\'95\tab The scan reports whether the bootloaders of an image are signed with the Secure Boot "CA 2023" certificates. From Rufus after 4.16.\par
+\'95\tab An El Torito boot image that an ISO lists twice no longer stops the extraction. From Rufus after 4.16.\par
+\'95\tab A FAT32 volume that cannot get its boot record now fails the operation. From Rufus after 4.16.\par
+\'95\tab The license text ends where Rufus' ends.\par
+\'95\tab The buttons of an Abort, Retry, Ignore dialog follow the language of macOS, not the language MacRufus is set to.\par
+\'95\tab "Add fixes for old BIOSes", "Enable runtime UEFI media validation" and "Create extended label and icon files" had no effect: the drive was always written without them.\par
+\'95\tab A drive that MacRufus had written with a UEFI:NTFS partition or an ESP no longer gets the "multiple partitions" warning.\par
+\'95\tab The "bad blocks found" dialog showed numbers instead of the report and the path of the log file. The progress text always named pattern 0x00. The summary in the bad blocks log file is in the language of the interface.\par
+\'95\tab With runtime UEFI media validation, the parts of a split install.wim (install.swm) were missing from md5sum.txt, so the media check of the drive failed.\par
+\'95\tab With runtime UEFI media validation, md5sum.txt is the first file that is created on the drive, as on a drive from Rufus.\par
+\'95\tab A file that is rewritten on the drive, such as md5sum.txt or a boot configuration file, keeps its place in its folder. Before, the old directory entry was left behind as deleted and a new one was added at the end.\par
+\'95\tab Windows To Go with no option selected now gets its answer file, which keeps Windows from taking internal disks online.\par
+\'95\tab Windows To Go: when the boot files cannot be set up, the remaining steps still run before the error is reported.\par
+\'95\tab A local account name is compared with the reserved names the way Rufus compares it.\par
+\'95\tab A Syslinux download that got no answer from the server now tries the file without its version suffix.\par
+\'95\tab A revocation list from the server with a number that does not fit 32 bits made MacRufus quit. An empty certificate list from the server no longer replaces the built-in one.\par
+\'95\tab SBAT entries with Windows line ends are read.\par
+\'95\tab Saving a drive as an image chooses the format from the file name as Rufus does, and falls back to VHD for an unknown extension.\par
+\'95\tab Saving a drive as an ISO uses the label that the device list shows. A write error while saving a disc is retried.\par
+\'95\tab A FAT volume without a label is shown as NO_LABEL, not as "NO NAME".\par
+\'95\tab Large FAT32: the cleared area at the start of the volume has the size that Rufus clears.\par
+\'95\tab A failed copy of ldlinux.c32 is logged and no longer stops the Syslinux installation.\par
+\'95\tab Files copied out of an EFI boot image keep their hidden, system and read-only attributes.\par
+\'95\tab "Save as FFU" no longer quits on a damaged NTFS bitmap record. Option+P no longer quits on a damaged GPT header.\par
+\'95\tab Option+D no longer brings back the folder it deleted when MacRufus quits.\par
+\'95\tab Several log lines and status texts now match Rufus word for word.\par
 }
